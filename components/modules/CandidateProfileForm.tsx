@@ -1088,7 +1088,7 @@ export default function CandidateProfileForm({
         <div className="mb-4 flex items-center gap-2 text-sm font-extrabold text-[#3B261D]">
           <FileBadge2 className="h-4 w-4 text-[#6B8068]" />
           <span>
-            3. Lisensi KTA Satpam &amp; Surat Izin Mengemudi (Terintegrasi Otomatis)
+            3. Lisensi KTA Satpam &amp; Surat Izin Mengemudi 
           </span>
         </div>
 
@@ -1197,7 +1197,8 @@ export default function CandidateProfileForm({
       <div className="rounded-2xl border border-[#B87A68]/25 bg-[#FAF0E6]/55 p-5">
         <div className="mb-4 flex items-center gap-2 text-sm font-extrabold text-[#3B261D]">
           <CreditCard className="h-4 w-4 text-[#B87A68]" />
-          <span>4. Data Rekening Bank (Terintegrasi ke Modul Rekening Payroll)</span>
+          <span>4. Data Rekening Bank 
+          </span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

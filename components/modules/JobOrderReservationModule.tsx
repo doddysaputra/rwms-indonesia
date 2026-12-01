@@ -157,7 +157,7 @@ export default function JobOrderReservationModule() {
             provinces ( name ),
             branches ( name ),
             client_users ( user_code, user_name ),
-            client_sites ( site_name )
+            client_sites!client_site_id( site_name )
           `
           )
           .order('created_at', { ascending: false }),
@@ -175,7 +175,7 @@ export default function JobOrderReservationModule() {
               job_order_code,
               position_title,
               client_users ( user_name ),
-              client_sites ( site_name )
+              client_sites!client_site_id( site_name )
             ),
             candidates (
               nip,
@@ -197,7 +197,7 @@ export default function JobOrderReservationModule() {
       if (joRes.error) throw joRes.error;
       if (resvRes.error) throw resvRes.error;
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Gagal memuat data Job Order & Reservasi.';
+      const message = err instanceof Error ? err.message : `Gagal memuat data Job Order & Reservasi: ${(err as any)?.message || JSON.stringify(err)}`;
       setErrorMsg(message);
     } finally {
       setLoading(false);
