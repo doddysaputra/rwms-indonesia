@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
@@ -502,7 +502,7 @@ const initialMode =
 
       {/* Footer Copyright */}
       <footer className="relative z-10 border-t border-[#B87A68]/20 bg-white/80 py-4 text-center text-xs font-semibold text-[#5C3D30] backdrop-blur-sm">
-        Doddy Saputra Ismail - 2026. All Rights Reserved.
+        <a href="https://www.linkedin.com/in/doddysaputra/" target="_blank" rel="noopener noreferrer" className="font-bold underline decoration-current/50 underline-offset-4 transition hover:opacity-80">Doddy Saputra Ismail</a> - 2026. All Rights Reserved.
       </footer>
     </div>
   );

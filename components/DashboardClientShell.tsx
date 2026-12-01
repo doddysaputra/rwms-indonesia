@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -234,7 +234,7 @@ export default function DashboardClientShell({
 
       {/* Global Copyright Footer */}
       <footer className="border-t border-stone-200 bg-white py-4 text-center text-xs font-medium text-stone-600 print:hidden">
-        Doddy Saputra Ismail - 2026. All Rights Reserved.
+        <a href="https://www.linkedin.com/in/doddysaputra/" target="_blank" rel="noopener noreferrer" className="font-bold underline decoration-current/50 underline-offset-4 transition hover:opacity-80">Doddy Saputra Ismail</a> - 2026. All Rights Reserved.
       </footer>
     </div>
   );
