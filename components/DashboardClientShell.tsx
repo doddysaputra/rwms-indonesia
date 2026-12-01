@@ -152,7 +152,7 @@ export default function DashboardClientShell({
 
         {/* Navigation Tabs */}
         <nav className="border-t border-white/10 bg-[#2E1D16]">
-          <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 sm:px-6">
+          <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto bii-tab-scroll px-4 py-2 sm:px-6" onWheel={(e) => { if (e.deltaY !== 0) { e.currentTarget.scrollLeft += e.deltaY; } }}>
             {NAV_TABS.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.key;

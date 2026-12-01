@@ -15,7 +15,7 @@ export default async function PublicLandingPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="bg-slate-900 text-white border-b border-slate-800">
+      <header className="sticky top-0 z-30 border-b border-[#B87A68]/20 bg-[#FDF8F3]/85 text-[#3B261D] backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center font-bold text-white">
