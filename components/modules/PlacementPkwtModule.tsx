@@ -1,165 +1,788 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { CheckCircle2, FileSignature } from 'lucide-react';
-import type { CandidateReservation, PkwtContract, Placement } from '@/types/database.types';
+import IndonesianDatePicker, {
+  formatTanggalIndonesia,
+} from '@/components/ui/IndonesianDatePicker';
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileSignature,
+  Plus,
+  Printer,
+  Search,
+  UserCheck,
+  X,
+} from 'lucide-react';
 
-export default function PlacementPkwtModule() {
+interface CandidateOption {
+  id: string;
+  nip: string | null;
+  full_name: string;
+  ktp_number?: string | null;
+  domicile_city?: string | null;
+}
+
+interface ClientUserOption {
+  id: string;
+  user_code: string;
+  user_name: string;
+}
+
+interface ClientSiteOption {
+  id: string;
+  client_user_id: string;
+  site_name: string;
+  provinces?: { name?: string } | null;
+  branches?: { name?: string } | null;
+}
+
+interface PlacementRecord {
+  id: string;
+  candidate_id: string;
+  client_user_id?: string | null;
+  client_site_id?: string | null;
+  surat_tugas_number?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  status?: string | null;
+  candidates?: {
+    id: string;
+    nip: string | null;
+    full_name: string;
+  } | null;
+  client_users?: {
+    id: string;
+    user_code: string;
+    user_name: string;
+  } | null;
+  client_sites?: {
+    id: string;
+    site_name: string;
+    provinces?: { name?: string } | null;
+    branches?: { name?: string } | null;
+  } | null;
+}
+
+interface PkwtRecord {
+  id: string;
+  pkwt_number: string;
+  placement_id?: string | null;
+  candidate_id: string;
+  client_user_id?: string | null;
+  client_site_id?: string | null;
+  surat_tugas_number?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  issued_date?: string | null;
+  candidates?: {
+    id: string;
+    nip: string | null;
+    full_name: string;
+    ktp_number?: string | null;
+    domicile_address_detail?: string | null;
+    domicile_city?: string | null;
+  } | null;
+  client_users?: {
+    id: string;
+    user_code: string;
+    user_name: string;
+  } | null;
+  client_sites?: {
+    id: string;
+    site_name: string;
+    provinces?: { name?: string } | null;
+    branches?: { name?: string } | null;
+  } | null;
+}
+
+interface PlacementPkwtModuleProps {
+  onNavigateToModule?: (tabKey: string, recordId?: string) => void;
+}
+
+export default function PlacementPkwtModule({
+  onNavigateToModule,
+}: PlacementPkwtModuleProps) {
   const supabase = createClient();
-  const [activeReservations, setActiveReservations] = useState<CandidateReservation[]>([]);
-  const [placements, setPlacements] = useState<Placement[]>([]);
-  const [contracts, setContracts] = useState<PkwtContract[]>([]);
-  const [msg, setMsg] = useState<string | null>(null);
 
-  // Form Konfirmasi Placement
-  const [reservationId, setReservationId] = useState('');
-  const [siteLocation, setSiteLocation] = useState('');
-  const [deploymentDate, setDeploymentDate] = useState('');
-  const [baseSalary, setBaseSalary] = useState(5200000);
+  const [candidates, setCandidates] = useState<CandidateOption[]>([]);
+  const [clientUsers, setClientUsers] = useState<ClientUserOption[]>([]);
+  const [clientSites, setClientSites] = useState<ClientSiteOption[]>([]);
+  const [placements, setPlacements] = useState<PlacementRecord[]>([]);
+  const [pkwtList, setPkwtList] = useState<PkwtRecord[]>([]);
 
-  async function loadAll() {
-    const [resQ, plcQ, pkwtQ] = await Promise.all([
-      supabase.from('candidate_reservations').select('*, job_orders(jo_number, clients(name)), candidates(candidate_code, full_name)').eq('status', 'ACTIVE'),
-      supabase.from('placements').select('*, candidates(candidate_code, full_name), job_orders(jo_number, clients(name)), branches(name)').order('created_at', { ascending: false }),
-      supabase.from('pkwt_contracts').select('*, candidates(candidate_code, full_name), placements(site_location, job_orders(clients(name)))').order('created_at', { ascending: false }),
-    ]);
+  // Form Penempatan Kerja
+  const [placeCandidateId, setPlaceCandidateId] = useState('');
+  const [placeUserId, setPlaceUserId] = useState('');
+  const [placeSiteId, setPlaceSiteId] = useState('');
+  const [placeStartDate, setPlaceStartDate] = useState('');
+  const [placeEndDate, setPlaceEndDate] = useState('');
 
-    setActiveReservations((resQ.data as any) ?? []);
-    setPlacements((plcQ.data as any) ?? []);
-    setContracts((pkwtQ.data as any) ?? []);
-  }
+  // Form Penerbitan PKWT (terintegrasi Penempatan Kerja)
+  const [selectedPlacementId, setSelectedPlacementId] = useState('');
+  const [pkwtStartDate, setPkwtStartDate] = useState('');
+  const [pkwtEndDate, setPkwtEndDate] = useState('');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [previewDoc, setPreviewDoc] = useState<PkwtRecord | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [savingPlacement, setSavingPlacement] = useState(false);
+  const [savingPkwt, setSavingPkwt] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [candRes, usrRes, siteRes, plRes, pkwtRes] = await Promise.all([
+        supabase
+          .from('candidates')
+          .select('id, nip, full_name, ktp_number, domicile_city')
+          .order('full_name', { ascending: true }),
+        supabase
+          .from('client_users')
+          .select('id, user_code, user_name')
+          .order('user_code', { ascending: true }),
+        supabase
+          .from('client_sites')
+          .select(
+            'id, client_user_id, site_name, provinces(name), branches(name)'
+          )
+          .order('site_name', { ascending: true }),
+        supabase
+          .from('placements')
+          .select(
+            '*, candidates(id, nip, full_name), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
+          )
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('pkwt_contracts')
+          .select(
+            '*, candidates(id, nip, full_name, ktp_number, domicile_address_detail, domicile_city), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
+          )
+          .order('created_at', { ascending: false }),
+      ]);
+
+      if (!candRes.error && candRes.data)
+        setCandidates(candRes.data as CandidateOption[]);
+      if (!usrRes.error && usrRes.data)
+        setClientUsers(usrRes.data as ClientUserOption[]);
+      if (!siteRes.error && siteRes.data)
+        setClientSites(siteRes.data as unknown as ClientSiteOption[]);
+      if (!plRes.error && plRes.data)
+        setPlacements(plRes.data as unknown as PlacementRecord[]);
+      if (!pkwtRes.error && pkwtRes.data)
+        setPkwtList(pkwtRes.data as unknown as PkwtRecord[]);
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase]);
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    loadData();
+  }, [loadData]);
 
-  async function handleConfirmPlacement(e: React.FormEvent) {
+  const handleCreatePlacement = async (e: React.FormEvent) => {
     e.preventDefault();
-    const { data, error } = await supabase.rpc('confirm_placement_atomic', {
-      p_reservation_id: reservationId,
-      p_site_location: siteLocation.trim(),
-      p_deployment_date: deploymentDate,
-      p_base_salary: Number(baseSalary),
-    });
+    setErrorMsg(null);
+    setSuccessMsg(null);
 
-    if (error) {
-      setMsg(`Gagal mengonfirmasi penempatan: ${error.message}`);
-    } else {
-      setMsg(
-        `Penempatan ${data?.placement_code} berhasil dikonfirmasi & kontrak PKWT ${data?.pkwt_number} diterbitkan otomatis.`
-      );
-      setReservationId('');
-      setSiteLocation('');
-      await loadAll();
+    if (!placeCandidateId || !placeUserId || !placeSiteId || !placeStartDate) {
+      setErrorMsg('Tenaga Kerja, User, Site User, dan Tanggal Mulai wajib diisi.');
+      return;
     }
-  }
+
+    setSavingPlacement(true);
+    try {
+      const { data, error } = await supabase
+        .from('placements')
+        .insert({
+          candidate_id: placeCandidateId,
+          client_user_id: placeUserId,
+          client_site_id: placeSiteId,
+          start_date: placeStartDate,
+          end_date: placeEndDate || null,
+          status: 'ACTIVE',
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        setErrorMsg(error.message);
+        return;
+      }
+
+      setPlaceCandidateId('');
+      setPlaceUserId('');
+      setPlaceSiteId('');
+      setPlaceStartDate('');
+      setPlaceEndDate('');
+      setSuccessMsg(
+        `Penempatan Kerja aktif. Nomor Surat Tugas otomatis terbit: ${data?.surat_tugas_number || '-'}.`
+      );
+      loadData();
+    } finally {
+      setSavingPlacement(false);
+    }
+  };
+
+  const handleSelectPlacementForPkwt = (placementId: string) => {
+    setSelectedPlacementId(placementId);
+    const found = placements.find((p) => p.id === placementId);
+    if (found) {
+      setPkwtStartDate(found.start_date || '');
+      setPkwtEndDate(found.end_date || '');
+    }
+  };
+
+  const handleIssuePkwt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!selectedPlacementId) {
+      setErrorMsg('Pilih Penempatan Kerja terlebih dahulu.');
+      return;
+    }
+
+    const placement = placements.find((p) => p.id === selectedPlacementId);
+    if (!placement) {
+      setErrorMsg('Data Penempatan Kerja tidak ditemukan.');
+      return;
+    }
+
+    setSavingPkwt(true);
+    try {
+      const { data, error } = await supabase
+        .from('pkwt_contracts')
+        .insert({
+          placement_id: placement.id,
+          candidate_id: placement.candidate_id,
+          client_user_id: placement.client_user_id || null,
+          client_site_id: placement.client_site_id || null,
+          surat_tugas_number: placement.surat_tugas_number || null,
+          start_date: pkwtStartDate || placement.start_date || null,
+          end_date: pkwtEndDate || placement.end_date || null,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        setErrorMsg(error.message);
+        return;
+      }
+
+      setSelectedPlacementId('');
+      setPkwtStartDate('');
+      setPkwtEndDate('');
+      setSuccessMsg(
+        `PKWT berhasil diterbitkan dengan Nomor: ${data?.pkwt_number || '-'}.`
+      );
+      loadData();
+    } finally {
+      setSavingPkwt(false);
+    }
+  };
+
+  const filteredSitesByUser = placeUserId
+    ? clientSites.filter((s) => s.client_user_id === placeUserId)
+    : clientSites;
+
+  const filteredPkwt = pkwtList.filter((item) => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      (item.pkwt_number || '').toLowerCase().includes(q) ||
+      (item.surat_tugas_number || '').toLowerCase().includes(q) ||
+      (item.candidates?.nip || '').toLowerCase().includes(q) ||
+      (item.candidates?.full_name || '').toLowerCase().includes(q) ||
+      (item.client_users?.user_name || '').toLowerCase().includes(q) ||
+      (item.client_sites?.site_name || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6">
-      {msg && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
-          {msg}
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+          <span>{errorMsg}</span>
         </div>
       )}
 
-      {/* Konfirmasi Penempatan + Otomatis PKWT */}
-      <form onSubmit={handleConfirmPlacement} className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-        <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Konfirmasi Penempatan (Placement) &amp; Penerbitan PKWT Atomik
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <select required value={reservationId} onChange={(e) => setReservationId(e.target.value)} className="border rounded-lg px-3 py-2 lg:col-span-2">
-            <option value="">-- Pilih Reservasi Aktif ({activeReservations.length}) --</option>
-            {activeReservations.map((r) => (
-              <option key={r.id} value={r.id}>
-                [{r.job_orders?.jo_number}] {r.candidates?.full_name} &rarr; {r.job_orders?.clients?.name}
-              </option>
-            ))}
-          </select>
-          <input required placeholder="Lokasi Site / Unit Kerja" value={siteLocation} onChange={(e) => setSiteLocation(e.target.value)} className="border rounded-lg px-3 py-2" />
-          <input type="date" required value={deploymentDate} onChange={(e) => setDeploymentDate(e.target.value)} className="border rounded-lg px-3 py-2" />
-          <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-3">
-            <label className="text-slate-600 font-medium">Gaji Pokok PKWT (Rp):</label>
-            <input type="number" required value={baseSalary} onChange={(e) => setBaseSalary(Number(e.target.value))} className="border rounded-lg px-3 py-2 w-48" />
-            <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-5 py-2 rounded-lg">
-              Konfirmasi Penempatan &amp; Terbitkan PKWT
+      {successMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Langkah A: Penempatan Kerja & Generate Nomor Surat Tugas */}
+        <form
+          onSubmit={handleCreatePlacement}
+          className="space-y-4 rounded-xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-6"
+        >
+          <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+            <div className="flex items-center gap-2">
+              <UserCheck className="h-5 w-5 text-[#B87A68]" />
+              <h2 className="text-base font-bold text-[#3B261D]">
+                1. Penempatan Kerja & Surat Tugas
+              </h2>
+            </div>
+            <span className="rounded-lg bg-stone-100 px-2.5 py-1 font-mono text-[11px] font-bold text-[#3B261D]">
+              AUTO: XXX/ST/BII/ROMAWI/TAHUN
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                Tenaga Kerja (NIP / Nama) *
+              </label>
+              <select
+                required
+                value={placeCandidateId}
+                onChange={(e) => setPlaceCandidateId(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+              >
+                <option value="">-- Pilih Tenaga Kerja --</option>
+                {candidates.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nip ? `${c.nip} - ${c.full_name}` : c.full_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                User (Database User) *
+              </label>
+              <select
+                required
+                value={placeUserId}
+                onChange={(e) => {
+                  setPlaceUserId(e.target.value);
+                  setPlaceSiteId('');
+                }}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+              >
+                <option value="">-- Pilih User --</option>
+                {clientUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.user_code} - {u.user_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                Site User *
+              </label>
+              <select
+                required
+                value={placeSiteId}
+                onChange={(e) => setPlaceSiteId(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+              >
+                <option value="">-- Pilih Site User --</option>
+                {filteredSitesByUser.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.site_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                Start Date Penempatan *
+              </label>
+              <IndonesianDatePicker
+                value={placeStartDate}
+                onChange={setPlaceStartDate}
+                placeholder="Pilih Start Date"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                End Date Penempatan
+              </label>
+              <IndonesianDatePicker
+                value={placeEndDate}
+                onChange={setPlaceEndDate}
+                placeholder="Pilih End Date"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingPlacement}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B261D] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#523629] disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4 text-[#E2A97E]" />
+              <span>Simpan Penempatan & Generate Surat Tugas</span>
             </button>
           </div>
-        </div>
-      </form>
+        </form>
 
-      {/* Tabel Kontrak PKWT */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-          <FileSignature className="w-4 h-4 text-indigo-600" /> Daftar Kontrak PKWT ({contracts.length})
-        </h3>
+        {/* Langkah B: Penerbitan PKWT Terintegrasi Penempatan & Database User */}
+        <form
+          onSubmit={handleIssuePkwt}
+          className="space-y-4 rounded-xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-6"
+        >
+          <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+            <div className="flex items-center gap-2">
+              <FileSignature className="h-5 w-5 text-[#B87A68]" />
+              <h2 className="text-base font-bold text-[#3B261D]">
+                2. Penerbitan Kontrak PKWT
+              </h2>
+            </div>
+            <span className="rounded-lg bg-[#3B261D] px-2.5 py-1 font-mono text-[11px] font-bold text-[#E2A97E]">
+              AUTO: 001/PKWT/BII/ROMAWI/TAHUN
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                Data Penempatan Kerja Aktif *
+              </label>
+              <select
+                required
+                value={selectedPlacementId}
+                onChange={(e) => handleSelectPlacementForPkwt(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+              >
+                <option value="">-- Pilih Penempatan Kerja --</option>
+                {placements.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.candidates?.nip || '-'} • {pl.candidates?.full_name || '-'} →{' '}
+                    {pl.client_users?.user_name || '-'} ({pl.client_sites?.site_name || '-'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                Start Date PKWT (Terintegrasi Penempatan)
+              </label>
+              <IndonesianDatePicker
+                value={pkwtStartDate}
+                onChange={setPkwtStartDate}
+                placeholder="Start Date PKWT"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                End Date PKWT (Terintegrasi Penempatan)
+              </label>
+              <IndonesianDatePicker
+                value={pkwtEndDate}
+                onChange={setPkwtEndDate}
+                placeholder="End Date PKWT"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                <span className="font-semibold text-stone-600">
+                  Nomor Surat Tugas Terkait:{' '}
+                </span>
+                <span className="font-mono font-bold text-[#3B261D]">
+                  {placements.find((p) => p.id === selectedPlacementId)
+                    ?.surat_tugas_number || 'Otomatis dari Penempatan Kerja'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingPkwt}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#B87A68] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#a66957] disabled:opacity-50"
+            >
+              <FileSignature className="h-4 w-4" />
+              <span>Generate Nomor & Terbitkan PKWT</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Tabel PKWT & Surat Tugas Terintegrasi */}
+      <div className="rounded-xl border border-stone-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
+          <h3 className="text-sm font-bold text-[#3B261D]">
+            Daftar Kontrak PKWT & Surat Tugas PT. Bani Ismail Indonesia
+          </h3>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari No. PKWT / ST / NIP / User / Site..."
+              className="w-72 rounded-lg border border-stone-300 py-1.5 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+            />
+          </div>
+        </div>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b text-slate-600">
+          <table className="min-w-full divide-y divide-stone-200 text-left text-sm">
+            <thead className="bg-[#3B261D] text-xs uppercase text-stone-100">
               <tr>
-                <th className="py-2 px-3">Nomor PKWT</th>
-                <th className="py-2 px-3">Personel</th>
-                <th className="py-2 px-3">Klien &amp; Site</th>
-                <th className="py-2 px-3">Periode Kontrak</th>
-                <th className="py-2 px-3">Gaji Pokok</th>
-                <th className="py-2 px-3">Status</th>
+                <th className="px-4 py-3">Nomor PKWT</th>
+                <th className="px-4 py-3">Nomor Surat Tugas</th>
+                <th className="px-4 py-3">NIP & Tenaga Kerja</th>
+                <th className="px-4 py-3">User & Site User</th>
+                <th className="px-4 py-3">Periode PKWT</th>
+                <th className="px-4 py-3 text-right">Dokumen</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
-              {contracts.map((c) => (
-                <tr key={c.id}>
-                  <td className="py-2 px-3 font-mono font-semibold">{c.pkwt_number}</td>
-                  <td className="py-2 px-3 font-medium">{c.candidates?.full_name}</td>
-                  <td className="py-2 px-3">
-                    {c.placements?.job_orders?.clients?.name} — {c.placements?.site_location}
-                  </td>
-                  <td className="py-2 px-3">
-                    {c.start_date} s/d {c.end_date}
-                  </td>
-                  <td className="py-2 px-3 font-semibold">
-                    Rp {Number(c.base_salary).toLocaleString('id-ID')}
-                  </td>
-                  <td className="py-2 px-3">
-                    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">{c.status}</span>
+            <tbody className="divide-y divide-stone-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-stone-500">
+                    Memuat data PKWT...
                   </td>
                 </tr>
-              ))}
+              ) : filteredPkwt.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-stone-500">
+                    Belum ada kontrak PKWT diterbitkan.
+                  </td>
+                </tr>
+              ) : (
+                filteredPkwt.map((row) => (
+                  <tr key={row.id} className="hover:bg-stone-50">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
+                      {row.pkwt_number}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-stone-700">
+                      {row.surat_tugas_number || '-'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-mono text-xs font-bold text-[#3B261D]">
+                        {onNavigateToModule ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigateToModule(
+                                'talent-pool',
+                                row.candidate_id
+                              )
+                            }
+                            className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                          >
+                            {row.candidates?.nip || '-'}
+                          </button>
+                        ) : (
+                          row.candidates?.nip || '-'
+                        )}
+                      </div>
+                      <div className="font-semibold text-stone-900">
+                        {row.candidates?.full_name || '-'}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="font-bold text-[#3B261D]">
+                        {onNavigateToModule && row.client_user_id ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigateToModule(
+                                'client-users',
+                                row.client_user_id!
+                              )
+                            }
+                            className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                          >
+                            {row.client_users?.user_code} -{' '}
+                            {row.client_users?.user_name}
+                          </button>
+                        ) : (
+                          row.client_users?.user_name || '-'
+                        )}
+                      </div>
+                      <div className="text-stone-600">
+                        {row.client_sites?.site_name || '-'} (
+                        {row.client_sites?.branches?.name || '-'})
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-800">
+                      {formatTanggalIndonesia(row.start_date)} s/d{' '}
+                      {formatTanggalIndonesia(row.end_date)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewDoc(row)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#523629]"
+                      >
+                        <Printer className="h-3.5 w-3.5 text-[#E2A97E]" />
+                        <span>Pratinjau Cetak</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Tabel Penempatan */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">Riwayat Penempatan Aktif ({placements.length})</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b text-slate-600">
-              <tr>
-                <th className="py-2 px-3">Kode</th>
-                <th className="py-2 px-3">Personel</th>
-                <th className="py-2 px-3">Klien &amp; Lokasi</th>
-                <th className="py-2 px-3">Tanggal Masuk</th>
-                <th className="py-2 px-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {placements.map((p) => (
-                <tr key={p.id}>
-                  <td className="py-2 px-3 font-mono">{p.placement_code}</td>
-                  <td className="py-2 px-3 font-semibold">{p.candidates?.full_name}</td>
-                  <td className="py-2 px-3">{p.job_orders?.clients?.name} — {p.site_location}</td>
-                  <td className="py-2 px-3">{p.deployment_date}</td>
-                  <td className="py-2 px-3">
-                    <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">{p.status}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {/* Modal Pratinjau Cetak PKWT & Surat Tugas Berkop PT. Bani Ismail Indonesia */}
+      {previewDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-8 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-stone-200 pb-3 print:hidden">
+              <span className="text-sm font-bold text-[#3B261D]">
+                Pratinjau Dokumen Resmi
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#3B261D] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#523629]"
+                >
+                  <Printer className="h-3.5 w-3.5 text-[#E2A97E]" />
+                  <span>Cetak / Simpan PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  className="rounded-lg border border-stone-300 p-1.5 text-stone-600 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Kop Surat PT. Bani Ismail Indonesia */}
+            <div className="flex items-center gap-4 border-b-2 border-[#3B261D] pb-4">
+              <img
+                src="/logo-bii.png"
+                alt="PT. Bani Ismail Indonesia"
+                className="h-16 w-16 object-contain"
+              />
+              <div>
+                <h1 className="text-xl font-extrabold tracking-wide text-[#3B261D]">
+                  PT. BANI ISMAIL INDONESIA
+                </h1>
+                <p className="text-xs font-semibold text-[#B87A68]">
+                  MANAJEMEN SUMBER DAYA MANUSIA & PENEMPATAN TENAGA KERJA
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 text-center">
+              <h2 className="text-base font-bold uppercase underline">
+                PERJANJIAN KERJA WAKTU TERTENTU (PKWT) & SURAT TUGAS
+              </h2>
+              <p className="mt-1 font-mono text-xs font-bold text-stone-800">
+                Nomor PKWT: {previewDoc.pkwt_number}
+              </p>
+              <p className="font-mono text-xs font-semibold text-stone-700">
+                Nomor Surat Tugas: {previewDoc.surat_tugas_number || '-'}
+              </p>
+            </div>
+
+            <div className="mt-6 space-y-3 text-sm text-stone-800">
+              <p>
+                Yang bertanda tangan di bawah ini mewakili{' '}
+                <strong>PT. Bani Ismail Indonesia</strong> menugaskan dan
+                mengikat perjanjian kerja waktu tertentu dengan tenaga kerja:
+              </p>
+
+              <table className="w-full border border-stone-300 text-xs">
+                <tbody>
+                  <tr className="border-b border-stone-200">
+                    <td className="w-1/3 bg-stone-50 px-3 py-2 font-semibold">
+                      NIP
+                    </td>
+                    <td className="px-3 py-2 font-mono font-bold">
+                      {previewDoc.candidates?.nip || '-'}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-stone-200">
+                    <td className="bg-stone-50 px-3 py-2 font-semibold">
+                      Nama Lengkap
+                    </td>
+                    <td className="px-3 py-2 font-bold">
+                      {previewDoc.candidates?.full_name || '-'}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-stone-200">
+                    <td className="bg-stone-50 px-3 py-2 font-semibold">
+                      NIK KTP
+                    </td>
+                    <td className="px-3 py-2 font-mono">
+                      {previewDoc.candidates?.ktp_number || '-'}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-stone-200">
+                    <td className="bg-stone-50 px-3 py-2 font-semibold">
+                      User / Perusahaan Klien
+                    </td>
+                    <td className="px-3 py-2 font-semibold">
+                      {previewDoc.client_users?.user_code} -{' '}
+                      {previewDoc.client_users?.user_name || '-'}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-stone-200">
+                    <td className="bg-stone-50 px-3 py-2 font-semibold">
+                      Site Penugasan
+                    </td>
+                    <td className="px-3 py-2">
+                      {previewDoc.client_sites?.site_name || '-'} (
+                      {previewDoc.client_sites?.branches?.name || '-'})
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="bg-stone-50 px-3 py-2 font-semibold">
+                      Masa Berlaku Kontrak
+                    </td>
+                    <td className="px-3 py-2 font-semibold">
+                      {formatTanggalIndonesia(previewDoc.start_date)} s/d{' '}
+                      {formatTanggalIndonesia(previewDoc.end_date)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-10 grid grid-cols-2 gap-8 text-center text-xs">
+              <div>
+                <p className="font-semibold">PIHAK PERTAMA,</p>
+                <p className="font-bold text-[#3B261D]">
+                  PT. BANI ISMAIL INDONESIA
+                </p>
+                <div className="h-16" />
+                <p className="font-bold underline">Manajemen Operasional & HR</p>
+              </div>
+              <div>
+                <p className="font-semibold">PIHAK KEDUA,</p>
+                <p className="font-bold">TENAGA KERJA</p>
+                <div className="h-16" />
+                <p className="font-bold underline">
+                  {previewDoc.candidates?.full_name || '-'}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

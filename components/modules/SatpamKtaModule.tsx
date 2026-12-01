@@ -1,0 +1,475 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import IndonesianDatePicker, {
+  formatTanggalIndonesia,
+} from '@/components/ui/IndonesianDatePicker';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Edit3,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+
+interface CandidateOption {
+  id: string;
+  nip: string | null;
+  full_name: string;
+}
+
+interface SatpamKtaRecord {
+  id: string;
+  candidate_id: string;
+  kta_number: string;
+  satpam_ijazah_number: string;
+  kta_expiry_date: string;
+  candidates?: {
+    id: string;
+    nip: string | null;
+    full_name: string;
+  } | null;
+}
+
+interface SatpamKtaModuleProps {
+  focusedCandidateId?: string | null;
+  onNavigateToModule?: (tabKey: string, recordId?: string) => void;
+}
+
+function getTodayJakartaIso(): string {
+  return new Date().toLocaleDateString('en-CA', {
+    timeZone: 'Asia/Jakarta',
+  });
+}
+
+function hitungStatusKta(expiryDateIso: string): 'AKTIF' | 'TIDAK AKTIF' {
+  if (!expiryDateIso) return 'TIDAK AKTIF';
+  const todayIso = getTodayJakartaIso();
+  return expiryDateIso < todayIso ? 'TIDAK AKTIF' : 'AKTIF';
+}
+
+export default function SatpamKtaModule({
+  focusedCandidateId = null,
+  onNavigateToModule,
+}: SatpamKtaModuleProps) {
+  const supabase = createClient();
+
+  const [records, setRecords] = useState<SatpamKtaRecord[]>([]);
+  const [candidates, setCandidates] = useState<CandidateOption[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [candidateId, setCandidateId] = useState(focusedCandidateId || '');
+  const [ktaNumber, setKtaNumber] = useState('');
+  const [satpamIjazahNumber, setSatpamIjazahNumber] = useState('');
+  const [ktaExpiryDate, setKtaExpiryDate] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [ktaRes, candRes] = await Promise.all([
+        supabase
+          .from('satpam_kta_records')
+          .select('*, candidates(id, nip, full_name)')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('candidates')
+          .select('id, nip, full_name')
+          .order('full_name', { ascending: true }),
+      ]);
+
+      if (ktaRes.error) {
+        setErrorMsg(ktaRes.error.message);
+      } else {
+        setRecords((ktaRes.data || []) as unknown as SatpamKtaRecord[]);
+      }
+
+      if (!candRes.error && candRes.data) {
+        setCandidates(candRes.data as CandidateOption[]);
+        if (focusedCandidateId) {
+          setCandidateId(focusedCandidateId);
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase, focusedCandidateId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setCandidateId('');
+    setKtaNumber('');
+    setSatpamIjazahNumber('');
+    setKtaExpiryDate('');
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!candidateId) {
+      setErrorMsg('Personel Satpam wajib dipilih.');
+      return;
+    }
+    if (!ktaNumber || !/^\d+$/.test(ktaNumber)) {
+      setErrorMsg('Nomor KTA wajib berupa angka.');
+      return;
+    }
+    if (!satpamIjazahNumber || !/^\d+$/.test(satpamIjazahNumber)) {
+      setErrorMsg('Nomor Ijazah Pendidikan Satpam wajib berupa angka.');
+      return;
+    }
+    if (!ktaExpiryDate) {
+      setErrorMsg('Masa Berlaku KTA wajib dipilih.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        candidate_id: candidateId,
+        kta_number: ktaNumber.replace(/\D/g, ''),
+        satpam_ijazah_number: satpamIjazahNumber.replace(/\D/g, ''),
+        kta_expiry_date: ktaExpiryDate,
+      };
+
+      if (editingId) {
+        const { error } = await supabase
+          .from('satpam_kta_records')
+          .update(payload)
+          .eq('id', editingId);
+
+        if (error) {
+          setErrorMsg(error.message);
+          return;
+        }
+        setSuccessMsg('Data KTA Satpam berhasil diperbarui.');
+      } else {
+        const { error } = await supabase
+          .from('satpam_kta_records')
+          .insert(payload);
+
+        if (error) {
+          setErrorMsg(error.message);
+          return;
+        }
+        setSuccessMsg('Data KTA Satpam berhasil disimpan.');
+      }
+
+      resetForm();
+      loadData();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEdit = (item: SatpamKtaRecord) => {
+    setEditingId(item.id);
+    setCandidateId(item.candidate_id);
+    setKtaNumber(item.kta_number);
+    setSatpamIjazahNumber(item.satpam_ijazah_number);
+    setKtaExpiryDate(item.kta_expiry_date);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  };
+
+  const handleDelete = async (id: string) => {
+    setErrorMsg(null);
+    const { error } = await supabase
+      .from('satpam_kta_records')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    loadData();
+  };
+
+  const previewStatus = ktaExpiryDate ? hitungStatusKta(ktaExpiryDate) : null;
+
+  const filteredRecords = records.filter((rec) => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      (rec.candidates?.nip || '').toLowerCase().includes(q) ||
+      (rec.candidates?.full_name || '').toLowerCase().includes(q) ||
+      rec.kta_number.includes(q) ||
+      rec.satpam_ijazah_number.includes(q)
+    );
+  });
+
+  return (
+    <div className="space-y-6">
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {/* Form Input KTA Satpam */}
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm"
+      >
+        <div className="mb-4 flex items-center justify-between border-b border-stone-100 pb-3">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-[#B87A68]" />
+            <h2 className="text-base font-bold text-[#3B261D]">
+              {editingId
+                ? 'Edit Kartu Tanda Anggota (Satpam)'
+                : 'Modul Kartu Tanda Anggota (Khusus Satpam)'}
+            </h2>
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="rounded-lg border border-stone-300 px-3 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              Batal Edit
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-xs font-semibold text-stone-700">
+              Personel Satpam (NIP / Nama) *
+            </label>
+            <select
+              required
+              value={candidateId}
+              onChange={(e) => setCandidateId(e.target.value)}
+              className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+            >
+              <option value="">-- Pilih Personel Satpam --</option>
+              {candidates.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nip ? `${c.nip} - ${c.full_name}` : c.full_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-700">
+              Nomor KTA *
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              value={ktaNumber}
+              onChange={(e) => setKtaNumber(e.target.value.replace(/\D/g, ''))}
+              placeholder="Angka saja"
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-700">
+              Nomor Ijazah Pendidikan Satpam *
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              value={satpamIjazahNumber}
+              onChange={(e) =>
+                setSatpamIjazahNumber(e.target.value.replace(/\D/g, ''))
+              }
+              placeholder="Angka saja"
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-700">
+              Masa Berlaku KTA *
+            </label>
+            <IndonesianDatePicker
+              value={ktaExpiryDate}
+              onChange={setKtaExpiryDate}
+              placeholder="Pilih Tanggal Berlaku"
+              minYear={2015}
+              maxYear={new Date().getFullYear() + 10}
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            {previewStatus && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-semibold text-stone-600">
+                  Status Masa Berlaku KTA:
+                </span>
+                <span
+                  className={`rounded-full px-3 py-1 font-bold ${
+                    previewStatus === 'AKTIF'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-red-100 text-red-800'
+                  }`}
+                >
+                  {previewStatus}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B261D] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#523629] disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4 text-[#E2A97E]" />
+            <span>{editingId ? 'Simpan Perubahan' : 'Simpan Data KTA'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Tabel KTA Satpam */}
+      <div className="rounded-xl border border-stone-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
+          <h3 className="text-sm font-bold text-[#3B261D]">
+            Database KTA & Ijazah Pendidikan Satpam
+          </h3>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari NIP / Nama / No. KTA / Ijazah..."
+              className="w-64 rounded-lg border border-stone-300 py-1.5 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-stone-200 text-left text-sm">
+            <thead className="bg-[#3B261D] text-xs uppercase text-stone-100">
+              <tr>
+                <th className="px-4 py-3">NIP</th>
+                <th className="px-4 py-3">Nama Personel</th>
+                <th className="px-4 py-3">Nomor KTA</th>
+                <th className="px-4 py-3">Nomor Ijazah Satpam</th>
+                <th className="px-4 py-3">Masa Berlaku KTA</th>
+                <th className="px-4 py-3">Status Aktivasi</th>
+                <th className="px-4 py-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-stone-500">
+                    Memuat data KTA Satpam...
+                  </td>
+                </tr>
+              ) : filteredRecords.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-stone-500">
+                    Belum ada data KTA Satpam.
+                  </td>
+                </tr>
+              ) : (
+                filteredRecords.map((rec) => {
+                  const status = hitungStatusKta(rec.kta_expiry_date);
+                  return (
+                    <tr key={rec.id} className="hover:bg-stone-50">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
+                        {onNavigateToModule ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigateToModule(
+                                'talent-pool',
+                                rec.candidate_id
+                              )
+                            }
+                            className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                          >
+                            {rec.candidates?.nip || '-'}
+                          </button>
+                        ) : (
+                          rec.candidates?.nip || '-'
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-stone-900">
+                        {rec.candidates?.full_name || '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-stone-900">
+                        {rec.kta_number}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-stone-800">
+                        {rec.satpam_ijazah_number}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-800">
+                        {formatTanggalIndonesia(rec.kta_expiry_date)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            status === 'AKTIF'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-red-100 text-red-800'
+                          }`}
+                        >
+                          {status}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(rec)}
+                            className="rounded-lg border border-stone-300 p-1.5 text-stone-700 hover:border-[#B87A68] hover:text-[#3B261D]"
+                            title="Edit"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(rec.id)}
+                            className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                            title="Hapus"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

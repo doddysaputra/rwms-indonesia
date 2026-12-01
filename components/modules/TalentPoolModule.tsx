@@ -1,102 +1,293 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import CandidateProfileForm, {
+  CandidateFullRecord,
+} from '@/components/modules/CandidateProfileForm';
+import { formatTanggalIndonesia } from '@/components/ui/IndonesianDatePicker';
+import {
+  AlertCircle,
+  Edit3,
+  Plus,
+  Search,
+  User,
+  X,
+} from 'lucide-react';
 
-export default function TalentPoolModule() {
+interface TalentPoolModuleProps {
+  userRole?: string | null;
+  focusedCandidateId?: string | null;
+  onNavigateToModule?: (tabKey: string, candidateId?: string) => void;
+}
+
+export default function TalentPoolModule({
+  userRole = 'SUPER_ADMIN',
+  focusedCandidateId = null,
+  onNavigateToModule,
+}: TalentPoolModuleProps) {
   const supabase = createClient();
-  const [rows, setRows] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    async function loadPool() {
-      setLoading(true);
-      const [bRes, cRes] = await Promise.all([
-        supabase.from('branches').select('*').eq('is_active', true),
-        supabase.from('candidates').select('id, branch_id, readiness_status'),
+  const [candidates, setCandidates] = useState<CandidateFullRecord[]>([]);
+  const [branches, setBranches] = useState<
+    Array<{ id: string; name: string; code?: string | null }>
+  >([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [selectedCandidate, setSelectedCandidate] =
+    useState<CandidateFullRecord | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [candRes, branchRes] = await Promise.all([
+        supabase
+          .from('candidates')
+          .select('*')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('branches')
+          .select('id, name, code')
+          .order('name', { ascending: true }),
       ]);
 
-      const branches = bRes.data ?? [];
-      const cands = cRes.data ?? [];
+      if (candRes.error) {
+        setErrorMsg(candRes.error.message);
+      } else {
+        const list = (candRes.data || []) as CandidateFullRecord[];
+        setCandidates(list);
 
-      const matrix = branches.map((b) => {
-        const branchCands = cands.filter((c) => c.branch_id === b.id);
-        const ready = branchCands.filter((c) => c.readiness_status === 'READY').length;
-        const reserved = branchCands.filter((c) => c.readiness_status === 'RESERVED').length;
-        const deployed = branchCands.filter((c) => c.readiness_status === 'DEPLOYED').length;
-        const gapToMin = Math.max(0, b.min_pool_quota - ready);
-        const gapToIdeal = Math.max(0, b.ideal_pool_quota - ready);
+        if (focusedCandidateId) {
+          const target = list.find((c) => c.id === focusedCandidateId);
+          if (target) {
+            setSelectedCandidate(target);
+            setIsFormOpen(true);
+          }
+        }
+      }
 
-        return {
-          ...b,
-          ready,
-          reserved,
-          deployed,
-          gapToMin,
-          gapToIdeal,
-        };
-      });
-
-      setRows(matrix);
+      if (!branchRes.error && branchRes.data) {
+        setBranches(branchRes.data);
+      }
+    } finally {
       setLoading(false);
     }
-    loadPool();
-  }, []);
+  }, [supabase, focusedCandidateId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const filteredCandidates = candidates.filter((c) => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      (c.nip || '').toLowerCase().includes(q) ||
+      (c.full_name || '').toLowerCase().includes(q) ||
+      (c.ktp_number || c.nik || '').toLowerCase().includes(q) ||
+      (c.domicile_city || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
-    <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-      <div className="border-b pb-3">
-        <h2 className="text-base font-bold text-slate-900">
-          Pengendalian Kuota Talent Pool per Cabang (Minimum 10 &bull; Ideal 15 Kandidat READY)
-        </h2>
-        <p className="text-xs text-slate-500">
-          Menampilkan stok kandidat siap kerja secara real-time untuk menjaga SLA pemenuhan permintaan klien.
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+        <div>
+          <h2 className="text-lg font-bold text-[#3B261D]">
+            Data Diri Tenaga Kerja & Talent Pool
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari NIP / Nama / NIK / Kota..."
+              className="w-64 rounded-lg border border-stone-300 py-2 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCandidate(null);
+              setIsFormOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#3B261D] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#523629]"
+          >
+            <Plus className="h-4 w-4 text-[#E2A97E]" />
+            <span>Tambah Tenaga Kerja</span>
+          </button>
+        </div>
       </div>
 
-      {loading ? (
-        <p className="text-xs text-slate-500">Menghitung stok Talent Pool cabang...</p>
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {isFormOpen ? (
+        <div className="rounded-2xl border border-[#B87A68]/40 bg-stone-50 p-5 shadow-md">
+          <div className="mb-4 flex items-center justify-between border-b border-stone-200 pb-3">
+            <h3 className="text-base font-bold text-[#3B261D]">
+              {selectedCandidate
+                ? `Profil Lengkap: ${selectedCandidate.full_name} (${selectedCandidate.nip || '-'})`
+                : 'Registrasi Data Diri Tenaga Kerja Baru'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                setIsFormOpen(false);
+                setSelectedCandidate(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              <X className="h-4 w-4" />
+              <span>Tutup Formulir</span>
+            </button>
+          </div>
+
+          <CandidateProfileForm
+            initialData={selectedCandidate}
+            userRole={userRole}
+            branches={branches}
+            onSaved={() => {
+              loadData();
+            }}
+          />
+        </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b text-slate-600">
+        <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm">
+          <table className="min-w-full divide-y divide-stone-200 text-left text-sm">
+            <thead className="bg-[#3B261D] text-xs uppercase text-stone-100">
               <tr>
-                <th className="py-2.5 px-3">Cabang</th>
-                <th className="py-2.5 px-3">READY</th>
-                <th className="py-2.5 px-3">RESERVED</th>
-                <th className="py-2.5 px-3">DEPLOYED</th>
-                <th className="py-2.5 px-3">Kekurangan ke Min (10)</th>
-                <th className="py-2.5 px-3">Kekurangan ke Ideal (15)</th>
-                <th className="py-2.5 px-3">Status SLA</th>
+                <th className="px-4 py-3">NIP</th>
+                <th className="px-4 py-3">Nama Lengkap</th>
+                <th className="px-4 py-3">NIK KTP</th>
+                <th className="px-4 py-3">Pendidikan</th>
+                <th className="px-4 py-3">Domisili</th>
+                <th className="px-4 py-3">Join Date</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Integrasi & Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td className="py-3 px-3 font-semibold text-slate-900">{r.name}</td>
-                  <td className="py-3 px-3 font-bold text-emerald-700 text-sm">{r.ready}</td>
-                  <td className="py-3 px-3 text-amber-700 font-semibold">{r.reserved}</td>
-                  <td className="py-3 px-3 text-blue-700 font-semibold">{r.deployed}</td>
-                  <td className="py-3 px-3 font-semibold text-red-600">
-                    {r.gapToMin > 0 ? `-${r.gapToMin} orang` : '0'}
-                  </td>
-                  <td className="py-3 px-3 text-slate-600">
-                    {r.gapToIdeal > 0 ? `-${r.gapToIdeal} orang` : '0'}
-                  </td>
-                  <td className="py-3 px-3">
-                    {r.gapToMin > 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-50 text-red-700 font-semibold">
-                        <AlertTriangle className="w-3.5 h-3.5" /> Wajib Rekrutmen Segera
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Kuota Minimum Terpenuhi
-                      </span>
-                    )}
+            <tbody className="divide-y divide-stone-100">
+              {loading ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-4 py-8 text-center text-sm text-stone-500"
+                  >
+                    Memuat data tenaga kerja...
                   </td>
                 </tr>
-              ))}
+              ) : filteredCandidates.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-4 py-8 text-center text-sm text-stone-500"
+                  >
+                    Tidak ada data tenaga kerja.
+                  </td>
+                </tr>
+              ) : (
+                filteredCandidates.map((cand) => {
+                  const isNonaktif = Boolean(cand.end_date);
+                  return (
+                    <tr key={cand.id} className="hover:bg-stone-50">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCandidate(cand);
+                            setIsFormOpen(true);
+                          }}
+                          className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                        >
+                          {cand.nip || '-'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-stone-900">
+                        <div className="flex items-center gap-2">
+                          <User className="h-4 w-4 text-[#B87A68]" />
+                          <span>{cand.full_name}</span>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-stone-700">
+                        {cand.ktp_number || cand.nik || '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-700">
+                        {cand.last_education || '-'}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-stone-700">
+                        {cand.domicile_city || cand.ktp_city || '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-700">
+                        {cand.join_date
+                          ? formatTanggalIndonesia(cand.join_date)
+                          : '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {isNonaktif ? (
+                          <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">
+                            NONAKTIF ({formatTanggalIndonesia(cand.end_date)})
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                            AKTIF
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-2">
+                          {onNavigateToModule && cand.id && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigateToModule('bank-accounts', cand.id)
+                                }
+                                className="rounded border border-stone-300 px-2 py-1 text-xs font-semibold text-stone-700 hover:border-[#B87A68] hover:text-[#3B261D]"
+                              >
+                                Rekening
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigateToModule('satpam-kta', cand.id)
+                                }
+                                className="rounded border border-stone-300 px-2 py-1 text-xs font-semibold text-stone-700 hover:border-[#B87A68] hover:text-[#3B261D]"
+                              >
+                                KTA
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCandidate(cand);
+                              setIsFormOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#523629]"
+                          >
+                            <Edit3 className="h-3.5 w-3.5 text-[#E2A97E]" />
+                            <span>Detail / Edit</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

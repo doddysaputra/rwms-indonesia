@@ -1,222 +1,241 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
+import OverviewModule from '@/components/modules/OverviewModule';
+import TalentPoolModule from '@/components/modules/TalentPoolModule';
+import BankAccountModule from '@/components/modules/BankAccountModule';
+import SatpamKtaModule from '@/components/modules/SatpamKtaModule';
+import CandidateLicenseModule from '@/components/modules/CandidateLicenseModule';
+import VacancyScreeningModule from '@/components/modules/VacancyScreeningModule';
+import ClientUserModule from '@/components/modules/ClientUserModule';
+import AreaBranchModule from '@/components/modules/AreaBranchModule';
+import JobOrderReservationModule from '@/components/modules/JobOrderReservationModule';
+import PlacementPkwtModule from '@/components/modules/PlacementPkwtModule';
+import WorkforceMonitoringModule from '@/components/modules/WorkforceMonitoringModule';
 import {
-  LayoutDashboard,
-  UserCheck,
-  Users,
-  ShieldCheck,
-  ClipboardList,
-  Briefcase,
-  FileSignature,
   Activity,
-  Database,
+  Briefcase,
+  Building2,
+  ClipboardCheck,
+  CreditCard,
+  FileSignature,
+  Globe2,
+  LayoutDashboard,
   LogOut,
-  CheckCircle2,
-  XCircle,
-  ExternalLink,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  Wifi,
 } from 'lucide-react';
-import { createClient, testSupabaseConnection, type SupabaseDiagnosticsResult } from '@/lib/supabase/client';
-import type { UserProfile } from '@/types/database.types';
 
-import OverviewModule from './modules/OverviewModule';
-import VacancyScreeningModule from './modules/VacancyScreeningModule';
-import CandidateLicenseModule from './modules/CandidateLicenseModule';
-import TalentPoolModule from './modules/TalentPoolModule';
-import JobOrderReservationModule from './modules/JobOrderReservationModule';
-import PlacementPkwtModule from './modules/PlacementPkwtModule';
-import WorkforceMonitoringModule from './modules/WorkforceMonitoringModule';
+interface DashboardClientShellProps {
+  userRole?: string;
+  userEmail?: string;
+  profile?: any;
+}
 
 type TabKey =
   | 'overview'
+  | 'talent-pool'
+  | 'bank-accounts'
+  | 'satpam-kta'
+  | 'licenses'
   | 'screening'
-  | 'candidates'
-  | 'talent_pool'
-  | 'job_orders'
-  | 'placement_pkwt'
+  | 'client-users'
+  | 'area-branch'
+  | 'job-orders'
+  | 'placement-pkwt'
   | 'monitoring';
 
-interface Props {
-  userEmail: string;
-  profile: UserProfile;
-}
+const NAV_TABS: Array<{
+  key: TabKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { key: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
+  { key: 'talent-pool', label: 'Data Diri & Talent Pool', icon: Users },
+  { key: 'bank-accounts', label: 'Modul Rekening', icon: CreditCard },
+  { key: 'satpam-kta', label: 'KTA Satpam', icon: ShieldCheck },
+  { key: 'licenses', label: 'Lisensi & Samapta', icon: ShieldAlert },
+  { key: 'screening', label: 'Screening Pelamar', icon: ClipboardCheck },
+  { key: 'client-users', label: 'Database User', icon: Building2 },
+  { key: 'area-branch', label: 'Area & Cabang', icon: Globe2 },
+  { key: 'job-orders', label: 'Job Order & Reservasi', icon: Briefcase },
+  { key: 'placement-pkwt', label: 'PKWT & Surat Tugas', icon: FileSignature },
+  { key: 'monitoring', label: 'Monitoring Tenaga Kerja', icon: Activity },
+];
 
-export default function DashboardClientShell({ userEmail, profile }: Props) {
+export default function DashboardClientShell({
+  userEmail = '',
+  userRole = 'SUPER_ADMIN',
+}: DashboardClientShellProps) {
   const router = useRouter();
+  const supabase = createClient();
+
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
-  const [testingConn, setTestingConn] = useState(false);
-  const [diagResult, setDiagResult] = useState<SupabaseDiagnosticsResult | null>(null);
-  const [showDiagModal, setShowDiagModal] = useState(false);
+  const [focusedRecordId, setFocusedRecordId] = useState<string | null>(null);
+  const [connStatus, setConnStatus] = useState<string | null>(null);
 
-  const navItems: { key: TabKey; label: string; icon: React.ReactNode }[] = [
-    { key: 'overview', label: 'Ringkasan Eksekutif', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { key: 'screening', label: 'Lowongan & Screening', icon: <UserCheck className="w-4 h-4" /> },
-    { key: 'candidates', label: 'Kandidat & Lisensi', icon: <ShieldCheck className="w-4 h-4" /> },
-    { key: 'talent_pool', label: 'Talent Pool Cabang', icon: <Users className="w-4 h-4" /> },
-    { key: 'job_orders', label: 'Job Order & Reservasi', icon: <ClipboardList className="w-4 h-4" /> },
-    { key: 'placement_pkwt', label: 'Placement & PKWT', icon: <FileSignature className="w-4 h-4" /> },
-    { key: 'monitoring', label: 'Workforce Monitoring', icon: <Activity className="w-4 h-4" /> },
-  ];
+  const handleNavigateToModule = (tabKey: string, recordId?: string) => {
+    setFocusedRecordId(recordId || null);
+    setActiveTab(tabKey.replace(/_/g, '-') as TabKey);
+  };
 
-  async function handleRunConnectionTest() {
-    setTestingConn(true);
-    setShowDiagModal(true);
-    const res = await testSupabaseConnection();
-    setDiagResult(res);
-    setTestingConn(false);
-  }
+  const handleTestSupabase = async () => {
+    setConnStatus('Menguji...');
+    const { error } = await supabase.from('provinces').select('id').limit(1);
+    if (error) {
+      setConnStatus(`ERROR: ${error.message}`);
+    } else {
+      setConnStatus('TERHUBUNG (HTTP 200)');
+    }
+  };
 
-  async function handleLogout() {
-    const supabase = createClient();
+  const handleLogout = async () => {
     await supabase.auth.signOut();
     router.push('/auth/login');
-    router.refresh();
-  }
+  };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
-      {/* Header Utama Aplikasi */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+    <div className="flex min-h-screen flex-col bg-stone-100 text-stone-900">
+      {/* Top Header PT. Bani Ismail Indonesia */}
+      <header className="border-b border-[#B87A68]/30 bg-[#3B261D] text-white shadow-md print:hidden">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center font-bold text-white shrink-0">
-              RW
-            </div>
+            <img
+              src="/logo-bii.png"
+              alt="PT. Bani Ismail Indonesia"
+              className="h-11 w-11 object-contain"
+            />
             <div>
-              <h1 className="font-bold text-sm sm:text-base tracking-tight leading-tight">
-                RWMS Indonesia — Recruitment &amp; Workforce Management
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                Operasional Terpadu &bull; Role: <span className="text-emerald-400 font-semibold">{profile.role}</span>
-              </p>
+              <span className="block text-base font-bold tracking-wide text-[#E2A97E]">
+                PT. Bani Ismail Indonesia
+              </span>
+              <span className="block text-xs text-stone-300">
+                Sistem Rekrutmen & Manajemen Tenaga Kerja
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={handleRunConnectionTest}
-              disabled={testingConn}
-              className="inline-flex items-center gap-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 px-3 py-2 rounded-lg transition"
+              type="button"
+              onClick={handleTestSupabase}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#B87A68]/50 bg-[#523629] px-3 py-1.5 text-xs font-semibold text-stone-100 hover:bg-[#B87A68]"
             >
-              <Database className="w-3.5 h-3.5" />
-              {testingConn ? 'Menguji...' : 'Uji Koneksi Supabase'}
+              <Wifi className="h-3.5 w-3.5 text-[#E2A97E]" />
+              <span>{connStatus || 'Uji Koneksi Supabase'}</span>
             </button>
 
-            <Link
-              href="/portal"
-              target="_blank"
-              className="hidden md:inline-flex items-center gap-1 text-xs text-slate-300 hover:text-white px-2.5 py-2 rounded-lg border border-slate-700"
-            >
-              Portal Pelamar <ExternalLink className="w-3 h-3" />
-            </Link>
+            <span className="rounded-lg bg-[#B87A68]/20 px-2.5 py-1 text-xs font-bold text-[#E2A97E]">
+              {userRole}
+            </span>
 
-            <div className="hidden sm:block text-right pl-2 border-l border-slate-700">
-              <div className="text-xs font-semibold text-white">{profile.full_name}</div>
-              <div className="text-[11px] text-slate-400">{userEmail}</div>
-            </div>
+            {userEmail && (
+              <span className="hidden text-xs text-stone-300 md:inline">
+                {userEmail}
+              </span>
+            )}
 
             <button
+              type="button"
               onClick={handleLogout}
-              title="Keluar"
-              className="p-2 rounded-lg bg-slate-800 hover:bg-red-600/80 text-slate-200 hover:text-white transition"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#B87A68] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#a66957]"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Keluar</span>
             </button>
           </div>
         </div>
 
-        {/* Sub-navigasi Modul Operasional */}
-        <div className="bg-slate-800/90 border-t border-slate-700/80 overflow-x-auto">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1 py-1.5">
-            {navItems.map((item) => {
-              const active = activeTab === item.key;
+        {/* Navigation Tabs */}
+        <nav className="border-t border-white/10 bg-[#2E1D16]">
+          <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 sm:px-6">
+            {NAV_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key;
               return (
                 <button
-                  key={item.key}
-                  onClick={() => setActiveTab(item.key)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition ${
-                    active
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setFocusedRecordId(null);
+                    setActiveTab(tab.key);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    isActive
+                      ? 'bg-[#B87A68] text-white shadow'
+                      : 'text-stone-300 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  {item.icon}
-                  {item.label}
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
                 </button>
               );
             })}
           </div>
-        </div>
+        </nav>
       </header>
 
-      {/* Konten Modul Aktif */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeTab === 'overview' && <OverviewModule onNavigate={setActiveTab} />}
+      {/* Main Module Workspace */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        {activeTab === 'overview' && <OverviewModule onNavigate={handleNavigateToModule} />}
+
+        {activeTab === 'talent-pool' && (
+          <TalentPoolModule
+            userRole={userRole}
+            focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'bank-accounts' && (
+          <BankAccountModule
+            focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'satpam-kta' && (
+          <SatpamKtaModule
+            focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'licenses' && <CandidateLicenseModule />}
+
         {activeTab === 'screening' && <VacancyScreeningModule />}
-        {activeTab === 'candidates' && <CandidateLicenseModule />}
-        {activeTab === 'talent_pool' && <TalentPoolModule />}
-        {activeTab === 'job_orders' && <JobOrderReservationModule />}
-        {activeTab === 'placement_pkwt' && <PlacementPkwtModule />}
+
+        {activeTab === 'client-users' && (
+          <ClientUserModule
+            focusedUserId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'area-branch' && (
+          <AreaBranchModule
+            focusedProvinceId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'job-orders' && <JobOrderReservationModule />}
+
+        {activeTab === 'placement-pkwt' && (
+          <PlacementPkwtModule onNavigateToModule={handleNavigateToModule} />
+        )}
+
         {activeTab === 'monitoring' && <WorkforceMonitoringModule />}
       </main>
 
-      {/* Modal Diagnostik Koneksi Supabase */}
-      {showDiagModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-slate-900 flex items-center gap-2">
-                <Database className="w-4 h-4 text-emerald-600" /> Diagnostik Koneksi PostgreSQL &amp; Auth Supabase
-              </h3>
-              <button
-                onClick={() => setShowDiagModal(false)}
-                className="text-xs text-slate-500 hover:text-slate-900 px-2 py-1"
-              >
-                Tutup
-              </button>
-            </div>
-
-            {testingConn || !diagResult ? (
-              <div className="py-8 text-center text-sm text-slate-500">
-                Memverifikasi endpoint <code>/auth/v1/health</code> dan query RLS <code>public.branches</code>...
-              </div>
-            ) : (
-              <div className="space-y-3 text-xs">
-                <div
-                  className={`p-3.5 rounded-lg border flex items-start gap-2.5 ${
-                    diagResult.ok
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                      : 'bg-red-50 border-red-200 text-red-900'
-                  }`}
-                >
-                  {diagResult.ok ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                  ) : (
-                    <XCircle className="w-5 h-5 text-red-600 shrink-0" />
-                  )}
-                  <div className="space-y-1">
-                    <div className="font-bold">
-                      Status: {diagResult.ok ? 'TERHUBUNG' : 'GAGAL'} (HTTP {diagResult.httpStatus}) &bull;{' '}
-                      {diagResult.latencyMs} ms
-                    </div>
-                    <div>{diagResult.message}</div>
-                    <div className="text-[11px] opacity-80">Endpoint: {diagResult.endpointTested}</div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="font-semibold text-slate-700 mb-1">Response Body dari Supabase:</div>
-                  <pre className="bg-slate-900 text-slate-100 p-3 rounded-lg overflow-x-auto max-h-56 text-[11px]">
-                    {diagResult.responseBody}
-                  </pre>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Global Copyright Footer */}
+      <footer className="border-t border-stone-200 bg-white py-4 text-center text-xs font-medium text-stone-600 print:hidden">
+        Doddy Saputra Ismail - 2026. All Rights Reserved.
+      </footer>
     </div>
   );
 }

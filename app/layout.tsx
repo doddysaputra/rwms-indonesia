@@ -2,9 +2,12 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'RWMS Indonesia — Recruitment & Workforce Management',
+  title: 'PT. Bani Ismail Indonesia — Sistem Rekrutmen & Manajemen Tenaga Kerja',
   description:
-    'Sistem Rekrutmen & Manajemen Kesiapan Tenaga Kerja Terpadu berbasis Next.js dan Supabase PostgreSQL.',
+    'RWMS Indonesia — Recruitment & Workforce Management. Rekrutmen Terukur, Talent Pool Siap Pakai, & Penempatan Akurat.',
+  icons: {
+    icon: '/logo-bii.png',
+  },
 };
 
 export default function RootLayout({
@@ -14,7 +17,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="id">
-      <body className="antialiased min-h-screen bg-slate-50 text-slate-900">
+      <body className="min-h-screen bg-[#FDF8F3] text-[#3B261D] antialiased selection:bg-[#E2A97E]/40 selection:text-[#3B261D]">
         {children}
       </body>
     </html>
