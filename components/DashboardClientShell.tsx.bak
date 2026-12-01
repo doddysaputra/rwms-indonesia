@@ -1,0 +1,241 @@
+﻿'use client';
+
+import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { createClient } from '@/lib/supabase/client';
+import OverviewModule from '@/components/modules/OverviewModule';
+import TalentPoolModule from '@/components/modules/TalentPoolModule';
+import BankAccountModule from '@/components/modules/BankAccountModule';
+import SatpamKtaModule from '@/components/modules/SatpamKtaModule';
+import CandidateLicenseModule from '@/components/modules/CandidateLicenseModule';
+import VacancyScreeningModule from '@/components/modules/VacancyScreeningModule';
+import ClientUserModule from '@/components/modules/ClientUserModule';
+import AreaBranchModule from '@/components/modules/AreaBranchModule';
+import JobOrderReservationModule from '@/components/modules/JobOrderReservationModule';
+import PlacementPkwtModule from '@/components/modules/PlacementPkwtModule';
+import WorkforceMonitoringModule from '@/components/modules/WorkforceMonitoringModule';
+import {
+  Activity,
+  Briefcase,
+  Building2,
+  ClipboardCheck,
+  CreditCard,
+  FileSignature,
+  Globe2,
+  LayoutDashboard,
+  LogOut,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  Wifi,
+} from 'lucide-react';
+
+interface DashboardClientShellProps {
+  userRole?: string;
+  userEmail?: string;
+  profile?: any;
+}
+
+type TabKey =
+  | 'overview'
+  | 'talent-pool'
+  | 'bank-accounts'
+  | 'satpam-kta'
+  | 'licenses'
+  | 'screening'
+  | 'client-users'
+  | 'area-branch'
+  | 'job-orders'
+  | 'placement-pkwt'
+  | 'monitoring';
+
+const NAV_TABS: Array<{
+  key: TabKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { key: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
+  { key: 'talent-pool', label: 'Data Diri & Talent Pool', icon: Users },
+  { key: 'bank-accounts', label: 'Modul Rekening', icon: CreditCard },
+  { key: 'satpam-kta', label: 'KTA Satpam', icon: ShieldCheck },
+  { key: 'licenses', label: 'Lisensi & Samapta', icon: ShieldAlert },
+  { key: 'screening', label: 'Screening Pelamar', icon: ClipboardCheck },
+  { key: 'client-users', label: 'Database User', icon: Building2 },
+  { key: 'area-branch', label: 'Area & Cabang', icon: Globe2 },
+  { key: 'job-orders', label: 'Job Order & Reservasi', icon: Briefcase },
+  { key: 'placement-pkwt', label: 'PKWT & Surat Tugas', icon: FileSignature },
+  { key: 'monitoring', label: 'Monitoring Tenaga Kerja', icon: Activity },
+];
+
+export default function DashboardClientShell({
+  userEmail = '',
+  userRole = 'SUPER_ADMIN',
+}: DashboardClientShellProps) {
+  const router = useRouter();
+  const supabase = createClient();
+
+  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [focusedRecordId, setFocusedRecordId] = useState<string | null>(null);
+  const [connStatus, setConnStatus] = useState<string | null>(null);
+
+  const handleNavigateToModule = (tabKey: string, recordId?: string) => {
+    setFocusedRecordId(recordId || null);
+    setActiveTab(tabKey.replace(/_/g, '-') as TabKey);
+  };
+
+  const handleTestSupabase = async () => {
+    setConnStatus('Menguji...');
+    const { error } = await supabase.from('provinces').select('id').limit(1);
+    if (error) {
+      setConnStatus(`ERROR: ${error.message}`);
+    } else {
+      setConnStatus('TERHUBUNG (HTTP 200)');
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    router.push('/auth/login');
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-stone-100 text-stone-900">
+      {/* Top Header PT. Bani Ismail Indonesia */}
+      <header className="border-b border-[#B87A68]/30 bg-[#3B261D] text-white shadow-md print:hidden">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <img
+              src="/logo-bii.png"
+              alt="PT. Bani Ismail Indonesia"
+              className="h-11 w-11 object-contain"
+            />
+            <div>
+              <span className="block text-base font-bold tracking-wide text-[#E2A97E]">
+                PT. Bani Ismail Indonesia
+              </span>
+              <span className="block text-xs text-stone-300">
+                Sistem Rekrutmen & Manajemen Tenaga Kerja
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleTestSupabase}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#B87A68]/50 bg-[#523629] px-3 py-1.5 text-xs font-semibold text-stone-100 hover:bg-[#B87A68]"
+            >
+              <Wifi className="h-3.5 w-3.5 text-[#E2A97E]" />
+              <span>{connStatus || 'Uji Koneksi Supabase'}</span>
+            </button>
+
+            <span className="rounded-lg bg-[#B87A68]/20 px-2.5 py-1 text-xs font-bold text-[#E2A97E]">
+              {userRole}
+            </span>
+
+            {userEmail && (
+              <span className="hidden text-xs text-stone-300 md:inline">
+                {userEmail}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#B87A68] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#a66957]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <nav className="border-t border-white/10 bg-[#2E1D16]">
+          <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 sm:px-6">
+            {NAV_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setFocusedRecordId(null);
+                    setActiveTab(tab.key);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    isActive
+                      ? 'bg-[#B87A68] text-white shadow'
+                      : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </header>
+
+      {/* Main Module Workspace */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        {activeTab === 'overview' && <OverviewModule onNavigate={handleNavigateToModule} />}
+
+        {activeTab === 'talent-pool' && (
+          <TalentPoolModule
+            userRole={userRole}
+            focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'bank-accounts' && (
+          <BankAccountModule
+            focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'satpam-kta' && (
+          <SatpamKtaModule
+            focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'licenses' && <CandidateLicenseModule />}
+
+        {activeTab === 'screening' && <VacancyScreeningModule />}
+
+        {activeTab === 'client-users' && (
+          <ClientUserModule
+            focusedUserId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'area-branch' && (
+          <AreaBranchModule
+            focusedProvinceId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'job-orders' && <JobOrderReservationModule />}
+
+        {activeTab === 'placement-pkwt' && (
+          <PlacementPkwtModule onNavigateToModule={handleNavigateToModule} />
+        )}
+
+        {activeTab === 'monitoring' && <WorkforceMonitoringModule />}
+      </main>
+
+      {/* Global Copyright Footer */}
+      <footer className="border-t border-stone-200 bg-white py-4 text-center text-xs font-medium text-stone-600 print:hidden">
+        <a href="https://www.linkedin.com/in/doddysaputra/" target="_blank" rel="noopener noreferrer" className="font-bold underline decoration-current/50 underline-offset-4 transition hover:opacity-80">Doddy Saputra Ismail</a> - 2026. All Rights Reserved.
+      </footer>
+    </div>
+  );
+}
