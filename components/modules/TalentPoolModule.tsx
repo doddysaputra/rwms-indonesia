@@ -6,14 +6,7 @@ import CandidateProfileForm, {
   CandidateFullRecord,
 } from '@/components/modules/CandidateProfileForm';
 import { formatTanggalIndonesia } from '@/components/ui/IndonesianDatePicker';
-import {
-  AlertCircle,
-  Edit3,
-  Plus,
-  Search,
-  User,
-  X,
-} from 'lucide-react';
+import { AlertCircle, Edit3, Plus, Search, User, X, FileSpreadsheet } from 'lucide-react';
 
 interface TalentPoolModuleProps {
   userRole?: string | null;
@@ -114,6 +107,85 @@ export default function TalentPoolModule({
     return Array.from(codeSet).sort((a, b) => a.localeCompare(b));
   })();
   // VACANCY_DROPDOWN_STATE_END
+
+  // EXPORT_CSV_START
+  const handleExportCsv = () => {
+    const rowsToExport = filteredCandidates || [];
+    if (rowsToExport.length === 0) {
+      window.alert('Tidak ada data pelamar yang ditampilkan untuk diekspor.');
+      return;
+    }
+
+    const escapeCsvCell = (val: any, forceText = false) => {
+      const str = String(val ?? '-').replace(/\r?\n/g, ' ').trim() || '-';
+      if (forceText && str !== '-') {
+        return `="${str.replace(/"/g, '""')}"`;
+      }
+      if (/[",;]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const headers = [
+      'No',
+      'NIP',
+      'Nama Lengkap',
+      'NIK KTP',
+      'Jenis Kelamin',
+      'Tempat & Tanggal Lahir',
+      'Pendidikan',
+      'Domisili / Kota',
+      'No. Handphone',
+      'Email',
+      'Kode Lowongan',
+      'Join Date',
+      'Status',
+    ];
+
+    const csvLines = [headers.join(',')];
+    rowsToExport.forEach((c: any, idx: number) => {
+      const mappedCodes = vacancyMapByCand[String(c?.id || '')] || [];
+      const fallbackCodes = String(c?.vacancy_code || '')
+        .split(/[,;|]+/)
+        .map((s: string) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const mergedCodes = Array.from(new Set([...mappedCodes, ...fallbackCodes])).join(', ') || '-';
+      const ttl = [c?.birth_place, c?.birth_date].filter(Boolean).join(', ') || '-';
+
+      const rowCells = [
+        String(idx + 1),
+        escapeCsvCell(c?.nip, true),
+        escapeCsvCell(c?.full_name),
+        escapeCsvCell(c?.nik, true),
+        escapeCsvCell(c?.gender),
+        escapeCsvCell(ttl),
+        escapeCsvCell(c?.education || c?.last_education),
+        escapeCsvCell(c?.domicile_city || c?.city || c?.ktp_city),
+        escapeCsvCell(c?.phone || c?.whatsapp, true),
+        escapeCsvCell(c?.email),
+        escapeCsvCell(mergedCodes),
+        escapeCsvCell(c?.join_date),
+        escapeCsvCell(c?.status),
+      ];
+      csvLines.push(rowCells.join(','));
+    });
+
+    const bom = '\uFEFF';
+    const blob = new Blob([bom + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const activeFilter = typeof vacancyFilter !== 'undefined' && vacancyFilter !== 'ALL' ? vacancyFilter : 'Semua';
+    const todayStr = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.setAttribute('download', `Talent_Pool_PT_BII_${activeFilter}_${todayStr}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+  // EXPORT_CSV_END
+
   const [branches, setBranches] = useState<
     Array<{ id: string; name: string; code?: string | null }>
   >([]);
@@ -232,6 +304,15 @@ export default function TalentPoolModule({
           </div>
 
           <button
+              type="button"
+              data-btn="export-csv"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700/30 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Export CSV / Excel
+            </button>
+            <button
             type="button"
             onClick={() => {
               setSelectedCandidate(null);
@@ -320,7 +401,8 @@ export default function TalentPoolModule({
               ) : (
                 filteredCandidates.map((cand) => {
                   const isNonaktif = Boolean(cand.end_date);
-                  return (
+
+  return (
                     <tr key={cand.id} className="hover:bg-stone-50">
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
                         <button
