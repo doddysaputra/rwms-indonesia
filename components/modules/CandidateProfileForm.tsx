@@ -781,7 +781,65 @@ export default function CandidateProfileForm({
         }
       }
 
-      const payload: Record<string, unknown> = {
+      
+    // PROFILE_TO_KTA_SYNC_START
+    const syncKtaRecordFromProfile = async (savedPayload) => {
+      try {
+        let resolvedId = String(initialData?.id || '').trim();
+        if (!resolvedId && savedPayload?.nip) {
+          const { data: byNip } = await supabase
+            .from('candidates')
+            .select('id')
+            .eq('nip', String(savedPayload.nip).trim())
+            .maybeSingle();
+          if (byNip?.id) resolvedId = String(byNip.id);
+        }
+        if (!resolvedId && savedPayload?.nik) {
+          const { data: byNik } = await supabase
+            .from('candidates')
+            .select('id')
+            .eq('nik', String(savedPayload.nik).trim())
+            .maybeSingle();
+          if (byNik?.id) resolvedId = String(byNik.id);
+        }
+        if (!resolvedId) return;
+
+        const cleanKta = String(savedPayload?.kta_number || '').replace(/\D/g, '');
+        const cleanIjazah = String(savedPayload?.reg_kta_number || '').replace(/\D/g, '');
+        const cleanExpiry = String(savedPayload?.kta_expiry || '').trim();
+
+        const { data: existingRec } = await supabase
+          .from('satpam_kta_records')
+          .select('id')
+          .eq('candidate_id', resolvedId)
+          .maybeSingle();
+
+        if (!cleanKta && !cleanIjazah && !cleanExpiry) {
+          if (existingRec?.id) {
+            await supabase.from('satpam_kta_records').delete().eq('id', existingRec.id);
+          }
+          return;
+        }
+
+        const syncBody = {
+          candidate_id: resolvedId,
+          kta_number: cleanKta,
+          satpam_ijazah_number: cleanIjazah,
+          kta_expiry_date: cleanExpiry || null,
+        };
+
+        if (existingRec?.id) {
+          await supabase.from('satpam_kta_records').update(syncBody).eq('id', existingRec.id);
+        } else {
+          await supabase.from('satpam_kta_records').insert(syncBody);
+        }
+      } catch (err) {
+        console.warn('Gagal menyinkronkan KTA ke satpam_kta_records:', err);
+      }
+    };
+    // PROFILE_TO_KTA_SYNC_END
+
+    const payload: Record<string, unknown> = {
         auth_user_id: authUserId,
         full_name: fullName.trim().toUpperCase(),
         photo_url: photoUrl || null,
@@ -860,6 +918,7 @@ export default function CandidateProfileForm({
         }
 
         if (updated?.nip) setNip(String(updated.nip));
+        await syncKtaRecordFromProfile(payload);
         onSuccess?.(updated, true);
         onSaved?.();
       } else {

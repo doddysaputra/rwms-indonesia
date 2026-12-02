@@ -139,24 +139,31 @@ export default function SatpamKtaModule({
 
     setSaving(true);
     try {
+      const cleanKtaNumber = ktaNumber.replace(/\D/g, '');
+      const cleanIjazahNumber = satpamIjazahNumber.replace(/\D/g, '');
       const payload = {
         candidate_id: candidateId,
-        kta_number: ktaNumber.replace(/\D/g, ''),
-        satpam_ijazah_number: satpamIjazahNumber.replace(/\D/g, ''),
+        kta_number: cleanKtaNumber,
+        satpam_ijazah_number: cleanIjazahNumber,
         kta_expiry_date: ktaExpiryDate,
       };
 
-      if (editingId) {
+      const existingRecord = records.find(
+        (r) => String(r.candidate_id) === String(candidateId)
+      );
+      const targetRecordId =
+        editingId || (existingRecord?.id ? String(existingRecord.id) : null);
+
+      if (targetRecordId) {
         const { error } = await supabase
           .from('satpam_kta_records')
           .update(payload)
-          .eq('id', editingId);
+          .eq('id', targetRecordId);
 
         if (error) {
           setErrorMsg(error.message);
           return;
         }
-        setSuccessMsg('Data KTA Satpam berhasil diperbarui.');
       } else {
         const { error } = await supabase
           .from('satpam_kta_records')
@@ -166,11 +173,33 @@ export default function SatpamKtaModule({
           setErrorMsg(error.message);
           return;
         }
-        setSuccessMsg('Data KTA Satpam berhasil disimpan.');
       }
 
+      const { error: candidateSyncError } = await supabase
+        .from('candidates')
+        .update({
+          kta_number: cleanKtaNumber || null,
+          reg_kta_number: cleanIjazahNumber || null,
+          kta_expiry: ktaExpiryDate || null,
+        })
+        .eq('id', candidateId);
+
+      if (candidateSyncError) {
+        setErrorMsg(
+          'Data KTA tersimpan, namun gagal sinkron ke Data Diri & Talent Pool: ' +
+            candidateSyncError.message
+        );
+        return;
+      }
+
+      setSuccessMsg(
+        targetRecordId
+          ? 'Data KTA Satpam berhasil diperbarui & disinkronkan ke Data Diri & Talent Pool.'
+          : 'Data KTA Satpam berhasil disimpan & disinkronkan ke Data Diri & Talent Pool.'
+      );
+
       resetForm();
-      loadData();
+      await loadData();
     } finally {
       setSaving(false);
     }
