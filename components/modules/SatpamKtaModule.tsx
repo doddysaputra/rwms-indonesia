@@ -395,7 +395,66 @@ export default function SatpamKtaModule({
     setKtaExpiryDate(row.expiryInput || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  
+  // KTA_DROPDOWN_AUTOFILL_START
+  const lastAutoFilledCandRef = React.useRef<string>('');
+
+  useEffect(() => {
+    const cid = String(candidateId || '').trim();
+    if (!cid) {
+      if (lastAutoFilledCandRef.current !== '') {
+        lastAutoFilledCandRef.current = '';
+        setEditingId(null);
+        setKtaNumber('');
+        setSatpamIjazahNumber('');
+        setKtaExpiryDate('');
+      }
+      return;
+    }
+    if (integratedKtaRows.length === 0) return;
+    if (lastAutoFilledCandRef.current === cid) return;
+
+    const matched = integratedKtaRows.find(
+      (r: any) => String(r.candidateId || '') === cid
+    );
+    lastAutoFilledCandRef.current = cid;
+    setErrorMsg(null);
+
+    if (matched) {
+      setEditingId(matched.recordId ? String(matched.recordId) : null);
+      setKtaNumber(
+        matched.ktaNumber && matched.ktaNumber !== '-'
+          ? String(matched.ktaNumber)
+          : ''
+      );
+      setSatpamIjazahNumber(
+        matched.satpamIjazahNumber && matched.satpamIjazahNumber !== '-'
+          ? String(matched.satpamIjazahNumber)
+          : ''
+      );
+      setKtaExpiryDate(matched.expiryInput || '');
+    } else {
+      setEditingId(null);
+      setKtaNumber('');
+      setSatpamIjazahNumber('');
+      setKtaExpiryDate('');
+    }
+  }, [candidateId, integratedKtaRows]);
+  // KTA_DROPDOWN_AUTOFILL_END
   // KTA_TALENT_POOL_INTEGRATION_END
+  // KTA_SUMMARY_COUNTS_START
+  const ktaSummaryCounts = (() => {
+    const total = integratedKtaRows.length;
+    const aktif = integratedKtaRows.filter((r: any) => Boolean(r.isActive)).length;
+    const kadaluarsa = integratedKtaRows.filter((r: any) =>
+      String(r.activationLabel || '').toUpperCase().includes('KADALUARSA')
+    ).length;
+    const belumAda = integratedKtaRows.filter(
+      (r: any) => !r.isActive && !String(r.activationLabel || '').toUpperCase().includes('KADALUARSA')
+    ).length;
+    return { total, aktif, kadaluarsa, belumAda };
+  })();
+  // KTA_SUMMARY_COUNTS_END
 
   return (
     <div className="space-y-6">
@@ -536,6 +595,52 @@ export default function SatpamKtaModule({
       </form>
 
       {/* Tabel KTA Satpam */}
+      <div data-kta-summary-cards="1" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  <button
+    type="button"
+    onClick={() => setStatusFilter('ALL')}
+    className={'cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-xs transition ' + (statusFilter === 'ALL' ? 'border-[#6F4E37] ring-2 ring-[#6F4E37]/20' : 'border-stone-200 hover:border-stone-300')}
+  >
+    <div className="text-[11px] font-bold tracking-wider text-stone-500 uppercase">Total Personel</div>
+    <div className="mt-1 flex items-baseline justify-between">
+      <span className="text-2xl font-extrabold text-[#3B261D]">{ktaSummaryCounts.total}</span>
+      <span className="text-[11px] font-medium text-stone-500">Terdaftar di Talent Pool</span>
+    </div>
+  </button>
+  <button
+    type="button"
+    onClick={() => setStatusFilter('AKTIF')}
+    className={'cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-xs transition ' + (statusFilter === 'AKTIF' ? 'border-emerald-600 ring-2 ring-emerald-500/20' : 'border-emerald-200/80 hover:border-emerald-300')}
+  >
+    <div className="text-[11px] font-bold tracking-wider text-emerald-700 uppercase">KTA Aktif</div>
+    <div className="mt-1 flex items-baseline justify-between">
+      <span className="text-2xl font-extrabold text-emerald-700">{ktaSummaryCounts.aktif}</span>
+      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Masa Berlaku Aktif</span>
+    </div>
+  </button>
+  <button
+    type="button"
+    onClick={() => setStatusFilter('KADALUARSA')}
+    className={'cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-xs transition ' + (statusFilter === 'KADALUARSA' ? 'border-rose-600 ring-2 ring-rose-500/20' : 'border-rose-200/80 hover:border-rose-300')}
+  >
+    <div className="text-[11px] font-bold tracking-wider text-rose-700 uppercase">Kadaluarsa</div>
+    <div className="mt-1 flex items-baseline justify-between">
+      <span className="text-2xl font-extrabold text-rose-700">{ktaSummaryCounts.kadaluarsa}</span>
+      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">Perlu Perpanjangan</span>
+    </div>
+  </button>
+  <button
+    type="button"
+    onClick={() => setStatusFilter('BELUM_ADA')}
+    className={'cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-xs transition ' + (statusFilter === 'BELUM_ADA' ? 'border-slate-600 ring-2 ring-slate-500/20' : 'border-slate-200 hover:border-slate-300')}
+  >
+    <div className="text-[11px] font-bold tracking-wider text-slate-600 uppercase">Belum Ada KTA</div>
+    <div className="mt-1 flex items-baseline justify-between">
+      <span className="text-2xl font-extrabold text-slate-800">{ktaSummaryCounts.belumAda}</span>
+      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">Non-Satpam / Belum Input</span>
+    </div>
+  </button>
+</div>
       <div className="rounded-xl border border-stone-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
           <h3 className="text-sm font-bold text-[#3B261D]">
