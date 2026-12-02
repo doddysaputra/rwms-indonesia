@@ -23,16 +23,115 @@ export default function VacancyScreeningModule() {
 
   async function loadAll() {
     setLoading(true);
-    const [vRes, aRes, bRes, pRes] = await Promise.all([
+    const [vRes, aRes, bRes, pRes, cRes, appRes] = await Promise.all([
       supabase.from('job_vacancies').select('*, branches(name, city), positions(title, category)').order('created_at', { ascending: false }),
       supabase.from('applicants').select('*, branches(name), positions(title)').order('created_at', { ascending: false }),
       supabase.from('branches').select('*').eq('is_active', true),
       supabase.from('positions').select('*').eq('is_active', true),
+      supabase.from('candidates').select('*').order('created_at', { ascending: false }),
+      supabase.from('candidate_applications').select('*').order('created_at', { ascending: false }),
     ]);
-    setVacancies((vRes.data as any) ?? []);
-    setApplicants((aRes.data as any) ?? []);
-    setBranches((bRes.data as any) ?? []);
-    setPositions((pRes.data as any) ?? []);
+
+    const vList = (vRes.data as any[]) ?? [];
+    const legacyApplicants = ((aRes.data as any[]) ?? []).map((item) => ({
+      ...item,
+      _source: 'applicants',
+    }));
+    const bList = (bRes.data as any[]) ?? [];
+    const pList = (pRes.data as any[]) ?? [];
+    const cList = (cRes.data as any[]) ?? [];
+    const caList = (appRes.data as any[]) ?? [];
+
+    const existingKeys = new Set<string>();
+    legacyApplicants.forEach((item) => {
+      if (item.nik) existingKeys.add(String(item.nik).trim());
+      if (item.email) existingKeys.add(String(item.email).trim().toLowerCase());
+    });
+
+    const mergedFromCandidates: any[] = [];
+    for (const c of cList) {
+      const cId = String(c.id || '').trim();
+      const cEmail = String(c.email || '').trim().toLowerCase();
+      const cNik = String(c.nik || '').trim();
+
+      if ((cNik && existingKeys.has(cNik)) || (cEmail && existingKeys.has(cEmail))) {
+        continue;
+      }
+
+      const relatedApps = caList.filter(
+        (app) =>
+          (cId && String(app.candidate_id || '').trim() === cId) ||
+          (cEmail && String(app.applicant_email || app.email || '').trim().toLowerCase() === cEmail)
+      );
+
+      const codeSet = new Set<string>();
+      String(c.vacancy_code || '')
+        .split(/[,;|]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+        .forEach((code) => codeSet.add(code));
+
+      relatedApps.forEach((app) => {
+        if (app.vacancy_code) {
+          codeSet.add(String(app.vacancy_code).trim().toUpperCase());
+        }
+      });
+
+      const statusUpper = String(c.status || '').trim().toUpperCase();
+      const isScreeningCandidate =
+        relatedApps.length > 0 ||
+        codeSet.size > 0 ||
+        ['SCREENING', 'APPLIED', 'PASSED', 'REJECTED'].includes(statusUpper);
+
+      if (!isScreeningCandidate) continue;
+
+      const allCodes = Array.from(codeSet);
+      const matchedVacancy = vList.find((v) =>
+        allCodes.includes(String(v.code || '').trim().toUpperCase())
+      );
+      const matchedBranch =
+        bList.find((b) => String(b.id) === String(c.branch_id)) ||
+        matchedVacancy?.branches ||
+        null;
+      const matchedPosition =
+        pList.find((p) => String(p.id) === String(c.position_id)) ||
+        matchedVacancy?.positions ||
+        null;
+
+      const latestAppStatus = relatedApps[0]?.status
+        ? String(relatedApps[0].status).trim().toUpperCase()
+        : '';
+
+      const resolvedStatus =
+        statusUpper === 'AKTIF'
+          ? 'PROMOTED'
+          : statusUpper || latestAppStatus || 'SCREENING';
+
+      mergedFromCandidates.push({
+        id: c.id,
+        _source: 'candidates',
+        full_name: c.full_name || '-',
+        nik: c.nik || '-',
+        phone: c.phone || c.whatsapp || c.email || '-',
+        email: c.email || '',
+        branch_id: c.branch_id || matchedVacancy?.branch_id || '',
+        position_id: c.position_id || matchedVacancy?.position_id || '',
+        branches: matchedBranch
+          ? { name: matchedBranch.name || matchedBranch.branch_name || '-' }
+          : { name: '-' },
+        positions: matchedPosition
+          ? { title: matchedPosition.title || matchedVacancy?.title || '-' }
+          : { title: matchedVacancy?.title || 'Pelamar Portal' },
+        vacancy_code: allCodes.join(', '),
+        screening_status: resolvedStatus,
+        created_at: c.created_at,
+      });
+    }
+
+    setVacancies(vList);
+    setApplicants([...legacyApplicants, ...mergedFromCandidates] as any);
+    setBranches(bList);
+    setPositions(pList);
     setLoading(false);
   }
 
@@ -67,16 +166,48 @@ export default function VacancyScreeningModule() {
     await loadAll();
   }
 
-  async function handleUpdateScreening(app: Applicant, nextStatus: Applicant['screening_status']) {
+  async function handleUpdateScreening(app: any, nextStatus: Applicant['screening_status']) {
+    if (app._source === 'candidates') {
+      const nextCandStatus = nextStatus === 'PROMOTED' ? 'AKTIF' : nextStatus;
+      await supabase.from('candidates').update({ status: nextCandStatus }).eq('id', app.id);
+      await supabase.from('candidate_applications').update({ status: nextStatus }).eq('candidate_id', app.id);
+      if (app.email) {
+        await supabase.from('candidate_applications').update({ status: nextStatus }).ilike('applicant_email', app.email);
+      }
+      setMsg(`Status pelamar ${app.full_name} diperbarui menjadi ${nextStatus}.`);
+      await loadAll();
+      return;
+    }
     await supabase.from('applicants').update({ screening_status: nextStatus }).eq('id', app.id);
     setMsg(`Status pelamar ${app.full_name} diperbarui menjadi ${nextStatus}.`);
     await loadAll();
   }
 
-  async function handlePromoteToCandidate(app: Applicant) {
+  async function handlePromoteToCandidate(app: any) {
     const samaptaInput = window.prompt(`Masukkan nilai akhir Tes Samapta untuk ${app.full_name} (0-100):`, '80');
     if (samaptaInput === null) return;
     const score = Number(samaptaInput) || 75;
+
+    if (app._source === 'candidates') {
+      const { error: updErr } = await supabase
+        .from('candidates')
+        .update({ status: 'AKTIF' })
+        .eq('id', app.id);
+
+      if (updErr) {
+        setMsg(`Gagal mempromosikan ke Talent Pool: ${updErr.message}`);
+        return;
+      }
+
+      await supabase.from('candidate_applications').update({ status: 'PROMOTED' }).eq('candidate_id', app.id);
+      if (app.email) {
+        await supabase.from('candidate_applications').update({ status: 'PROMOTED' }).ilike('applicant_email', app.email);
+      }
+      setMsg(`${app.full_name} resmi dipromosikan menjadi tenaga kerja AKTIF di Talent Pool (Nilai Samapta: ${score}).`);
+      await loadAll();
+      return;
+    }
+
     const candCode = `CND-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
 
     const { error: candErr } = await supabase.from('candidates').insert({
@@ -101,6 +232,91 @@ export default function VacancyScreeningModule() {
     setMsg(`${app.full_name} resmi masuk Talent Pool sebagai kandidat READY (${candCode}).`);
     await loadAll();
   }
+
+  
+  // SCREENING_VACANCY_START
+  const [appVacancyById, setAppVacancyById] = useState<Record<string, string>>({});
+  const [candVacancyByKey, setCandVacancyByKey] = useState<Record<string, string[]>>({});
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const _sbClient = supabase;
+        const [{ data: apps }, { data: cands }] = await Promise.all([
+          _sbClient.from('candidate_applications').select('*'),
+          _sbClient.from('candidates').select('*'),
+        ]);
+
+        const appMap: Record<string, string> = {};
+        const keySets: Record<string, Set<string>> = {};
+        const addCode = (key: string, raw: any) => {
+          if (!key || !raw) return;
+          if (!keySets[key]) keySets[key] = new Set<string>();
+          String(raw)
+            .split(/[,;|]+/)
+            .map((s) => s.trim().toUpperCase())
+            .filter(Boolean)
+            .forEach((c) => keySets[key].add(c));
+        };
+
+        (cands || []).forEach((c: any) => {
+          const cId = String(c?.id || '').trim();
+          const cEmail = String(c?.email || '').trim().toLowerCase();
+          const cNik = String(c?.nik || '').trim();
+          addCode(cId, c?.vacancy_code);
+          addCode(cEmail, c?.vacancy_code);
+          addCode(cNik, c?.vacancy_code);
+        });
+
+        (apps || []).forEach((a: any) => {
+          const aId = String(a?.id || '').trim();
+          const aCode = String(a?.vacancy_code || '').trim().toUpperCase();
+          if (aId && aCode) appMap[aId] = aCode;
+          addCode(String(a?.candidate_id || '').trim(), aCode);
+          addCode(String(a?.applicant_email || a?.email || '').trim().toLowerCase(), aCode);
+          addCode(String(a?.applicant_nik || a?.nik || '').trim(), aCode);
+        });
+
+        const finalizedMap: Record<string, string[]> = {};
+        Object.keys(keySets).forEach((k) => {
+          finalizedMap[k] = Array.from(keySets[k]);
+        });
+
+        if (active) {
+          setAppVacancyById(appMap);
+          setCandVacancyByKey(finalizedMap);
+        }
+      } catch {}
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const getScreeningVacancyCodes = (row: any): string[] => {
+    const set = new Set<string>();
+    const directRaw =
+      row?.vacancy_code ||
+      row?.candidates?.vacancy_code ||
+      row?.candidate?.vacancy_code ||
+      appVacancyById[String(row?.id || '').trim()] ||
+      '';
+    String(directRaw)
+      .split(/[,;|]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean)
+      .forEach((c) => set.add(c));
+
+    if (set.size === 0) {
+      const cId = String(row?.candidate_id || row?.candidates?.id || row?.id || '').trim();
+      const cEmail = String(row?.applicant_email || row?.email || row?.candidates?.email || '').trim().toLowerCase();
+      const cNik = String(row?.applicant_nik || row?.nik || row?.candidates?.nik || '').trim();
+      (candVacancyByKey[cId] || []).forEach((c) => set.add(c));
+      (candVacancyByKey[cEmail] || []).forEach((c) => set.add(c));
+      (candVacancyByKey[cNik] || []).forEach((c) => set.add(c));
+    }
+    return Array.from(set);
+  };
+  // SCREENING_VACANCY_END
 
   return (
     <div className="space-y-6">
@@ -179,7 +395,7 @@ export default function VacancyScreeningModule() {
                 <th className="py-2 px-3">Judul Lowongan</th>
                 <th className="py-2 px-3">Cabang</th>
                 <th className="py-2 px-3">Kuota</th>
-                <th className="py-2 px-3">Status</th>
+              <th className="py-2 px-3">Status</th>
                 <th className="py-2 px-3">Aksi</th>
               </tr>
             </thead>
@@ -190,7 +406,7 @@ export default function VacancyScreeningModule() {
                   <td className="py-2 px-3 font-semibold">{v.title}</td>
                   <td className="py-2 px-3">{v.branches?.name}</td>
                   <td className="py-2 px-3">{v.quota}</td>
-                  <td className="py-2 px-3">
+                <td className="py-2 px-3">
                     <span
                       className={`px-2 py-0.5 rounded font-semibold ${
                         v.status === 'OPEN' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
@@ -229,7 +445,8 @@ export default function VacancyScreeningModule() {
                   <th className="py-2 px-3">Nama &amp; NIK</th>
                   <th className="py-2 px-3">Cabang / Posisi</th>
                   <th className="py-2 px-3">Kontak</th>
-                  <th className="py-2 px-3">Status Screening</th>
+                  <th data-col="lowongan" className="px-4 py-3">Lowongan</th>
+              <th className="py-2 px-3">Status Screening</th>
                   <th className="py-2 px-3">Tindakan HR</th>
                 </tr>
               </thead>
@@ -245,7 +462,23 @@ export default function VacancyScreeningModule() {
                       <div className="text-[11px] text-slate-500">{a.branches?.name}</div>
                     </td>
                     <td className="py-2.5 px-3">{a.phone}</td>
-                    <td className="py-2.5 px-3">
+                    <td data-col="lowongan" className="whitespace-nowrap px-4 py-3">
+                  {getScreeningVacancyCodes(a).length > 0 ? (
+                    <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                      {getScreeningVacancyCodes(a).map((vCode) => (
+                        <span
+                          key={vCode}
+                          className="rounded-md border border-[#B87A68]/35 bg-[#FDF7F4] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]"
+                        >
+                          {vCode}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-stone-400">-</span>
+                  )}
+                </td>
+                <td className="py-2.5 px-3">
                       <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold">{a.screening_status}</span>
                     </td>
                     <td className="py-2.5 px-3 flex flex-wrap gap-1.5">
