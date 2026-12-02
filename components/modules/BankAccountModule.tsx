@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import {
   AlertCircle,
@@ -16,6 +16,9 @@ interface CandidateOption {
   id: string;
   nip: string | null;
   full_name: string;
+  bank_name?: string | null;
+  bank_account_number?: string | null;
+  bank_account_name?: string | null;
 }
 
 interface BankAccountRecord {
@@ -100,11 +103,29 @@ const BANK_DAN_EWALLET_INDONESIA = [
   'i.saku',
 ];
 
+function mapBankToDropdown(rawBank: string): string {
+  const clean = String(rawBank || '').trim();
+  if (!clean) return '';
+  const exact = BANK_DAN_EWALLET_INDONESIA.find(
+    (b) => b.toLowerCase() === clean.toLowerCase()
+  );
+  if (exact) return exact;
+  const abbrMatch = clean.match(/\(([^)]+)\)/);
+  const shortCode = abbrMatch ? abbrMatch[1].trim().toLowerCase() : clean.toLowerCase();
+  const partial = BANK_DAN_EWALLET_INDONESIA.find(
+    (b) =>
+      b.toLowerCase().includes(shortCode) ||
+      clean.toLowerCase().includes(b.toLowerCase())
+  );
+  return partial || clean;
+}
+
 export default function BankAccountModule({
   focusedCandidateId = null,
   onNavigateToModule,
 }: BankAccountModuleProps) {
   const supabase = createClient();
+  const isSyncingRef = useRef(false);
 
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [candidates, setCandidates] = useState<CandidateOption[]>([]);
@@ -132,25 +153,120 @@ export default function BankAccountModule({
           .order('created_at', { ascending: false }),
         supabase
           .from('candidates')
-          .select('id, nip, full_name')
+          .select('id, nip, full_name, bank_name, bank_account_number, bank_account_name')
           .order('full_name', { ascending: true }),
       ]);
+
+      let currentAccounts = (accRes.data || []) as unknown as BankAccountRecord[];
+      const candList = (!candRes.error && candRes.data
+        ? candRes.data
+        : []) as CandidateOption[];
+
+      setCandidates(candList);
+
+      // 1. Bersihkan otomatis baris duplikat pada employee_bank_accounts (1 kandidat = 1 rekening utama)
+      if (!accRes.error && currentAccounts.length > 0) {
+        const seenCandidateIds = new Set<string>();
+        const duplicateIds: string[] = [];
+        const uniqueAccounts: BankAccountRecord[] = [];
+
+        for (const row of currentAccounts) {
+          const cid = String(row.candidate_id || '').trim();
+          if (cid && seenCandidateIds.has(cid)) {
+            duplicateIds.push(row.id);
+          } else {
+            if (cid) seenCandidateIds.add(cid);
+            uniqueAccounts.push(row);
+          }
+        }
+
+        currentAccounts = uniqueAccounts;
+
+        if (duplicateIds.length > 0) {
+          await supabase
+            .from('employee_bank_accounts')
+            .delete()
+            .in('id', duplicateIds);
+        }
+      }
+
+      // 2. Auto-integrasi data rekening dari Talent Pool (dengan pengunci anti-duplikasi)
+      if (!accRes.error && candList.length > 0 && !isSyncingRef.current) {
+        isSyncingRef.current = true;
+        try {
+          let mutated = false;
+          for (const c of candList) {
+            const cBank = mapBankToDropdown(String(c.bank_name || ''));
+            const cAcc = String(c.bank_account_number || '').replace(/\D/g, '');
+            const cHolder = String(c.bank_account_name || c.full_name || '')
+              .trim()
+              .toUpperCase();
+
+            if (!cBank && !cAcc) continue;
+
+            const existing = currentAccounts.find(
+              (r) => String(r.candidate_id) === String(c.id)
+            );
+
+            if (!existing && cBank && cAcc) {
+              const { error: insErr } = await supabase
+                .from('employee_bank_accounts')
+                .insert({
+                  candidate_id: c.id,
+                  bank_or_ewallet_name: cBank,
+                  account_number: cAcc,
+                  account_holder_name: cHolder,
+                });
+              if (!insErr) mutated = true;
+            } else if (
+              existing &&
+              ((!String(existing.bank_or_ewallet_name || '').trim() && cBank) ||
+                (!String(existing.account_number || '').trim() && cAcc))
+            ) {
+              const { error: updErr } = await supabase
+                .from('employee_bank_accounts')
+                .update({
+                  bank_or_ewallet_name: cBank || existing.bank_or_ewallet_name,
+                  account_number: cAcc || existing.account_number,
+                  account_holder_name: cHolder || existing.account_holder_name,
+                })
+                .eq('id', existing.id);
+              if (!updErr) mutated = true;
+            }
+          }
+
+          if (mutated) {
+            const refreshed = await supabase
+              .from('employee_bank_accounts')
+              .select('*, candidates(id, nip, full_name)')
+              .order('created_at', { ascending: false });
+            if (!refreshed.error && refreshed.data) {
+              const seenAfter = new Set<string>();
+              currentAccounts = (refreshed.data as unknown as BankAccountRecord[]).filter((r) => {
+                const cid = String(r.candidate_id || '').trim();
+                if (!cid) return true;
+                if (seenAfter.has(cid)) return false;
+                seenAfter.add(cid);
+                return true;
+              });
+            }
+          }
+        } finally {
+          isSyncingRef.current = false;
+        }
+      }
 
       if (accRes.error) {
         setErrorMsg(accRes.error.message);
       } else {
-        setAccounts((accRes.data || []) as unknown as BankAccountRecord[]);
+        setAccounts(currentAccounts);
       }
 
-      if (!candRes.error && candRes.data) {
-        const list = candRes.data as CandidateOption[];
-        setCandidates(list);
-        if (focusedCandidateId) {
-          setCandidateId(focusedCandidateId);
-          const found = list.find((c) => c.id === focusedCandidateId);
-          if (found && !accountHolderName) {
-            setAccountHolderName(found.full_name.toUpperCase());
-          }
+      if (focusedCandidateId) {
+        setCandidateId(focusedCandidateId);
+        const found = candList.find((c) => c.id === focusedCandidateId);
+        if (found && !accountHolderName) {
+          setAccountHolderName(found.full_name.toUpperCase());
         }
       }
     } finally {
@@ -174,7 +290,15 @@ export default function BankAccountModule({
     setCandidateId(selectedId);
     const found = candidates.find((c) => c.id === selectedId);
     if (found && !editingId) {
-      setAccountHolderName(found.full_name.toUpperCase());
+      setAccountHolderName(
+        String(found.bank_account_name || found.full_name).toUpperCase()
+      );
+      if (found.bank_name) {
+        setBankOrEwallet(mapBankToDropdown(found.bank_name));
+      }
+      if (found.bank_account_number) {
+        setAccountNumber(String(found.bank_account_number).replace(/\D/g, ''));
+      }
     }
   };
 
@@ -202,11 +326,13 @@ export default function BankAccountModule({
 
     setSaving(true);
     try {
+      const cleanAccountNum = accountNumber.replace(/\D/g, '');
+      const cleanHolder = accountHolderName.toUpperCase().trim();
       const payload = {
         candidate_id: candidateId,
         bank_or_ewallet_name: bankOrEwallet,
-        account_number: accountNumber.replace(/\D/g, ''),
-        account_holder_name: accountHolderName.toUpperCase().trim(),
+        account_number: cleanAccountNum,
+        account_holder_name: cleanHolder,
       };
 
       if (editingId) {
@@ -219,18 +345,47 @@ export default function BankAccountModule({
           setErrorMsg(error.message);
           return;
         }
-        setSuccessMsg('Data rekening berhasil diperbarui.');
       } else {
-        const { error } = await supabase
-          .from('employee_bank_accounts')
-          .insert(payload);
+        const existingForCand = accounts.find(
+          (a) => String(a.candidate_id) === String(candidateId)
+        );
+        if (existingForCand) {
+          const { error } = await supabase
+            .from('employee_bank_accounts')
+            .update(payload)
+            .eq('id', existingForCand.id);
+          if (error) {
+            setErrorMsg(error.message);
+            return;
+          }
+        } else {
+          const { error } = await supabase
+            .from('employee_bank_accounts')
+            .insert(payload);
 
-        if (error) {
-          setErrorMsg(error.message);
-          return;
+          if (error) {
+            setErrorMsg(error.message);
+            return;
+          }
         }
-        setSuccessMsg('Data rekening berhasil disimpan.');
       }
+
+      // Auto-update ke Data Diri & Talent Pool (tabel candidates)
+      await supabase
+        .from('candidates')
+        .update({
+          bank_name: bankOrEwallet,
+          bank_account_number: cleanAccountNum,
+          bank_account_name: cleanHolder,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', candidateId);
+
+      setSuccessMsg(
+        editingId
+          ? 'Data rekening berhasil diperbarui & disinkronkan ke Talent Pool.'
+          : 'Data rekening berhasil disimpan & disinkronkan ke Talent Pool.'
+      );
 
       resetForm();
       loadData();
@@ -242,7 +397,7 @@ export default function BankAccountModule({
   const handleEdit = (item: BankAccountRecord) => {
     setEditingId(item.id);
     setCandidateId(item.candidate_id);
-    setBankOrEwallet(item.bank_or_ewallet_name);
+    setBankOrEwallet(mapBankToDropdown(item.bank_or_ewallet_name));
     setAccountNumber(item.account_number);
     setAccountHolderName(item.account_holder_name.toUpperCase());
     setErrorMsg(null);
@@ -251,29 +406,63 @@ export default function BankAccountModule({
 
   const handleDelete = async (id: string) => {
     setErrorMsg(null);
-    const { error } = await supabase
-      .from('employee_bank_accounts')
-      .delete()
-      .eq('id', id);
+    const targetRow = accounts.find((x) => x.id === id);
+
+    const { error } = targetRow?.candidate_id
+      ? await supabase
+          .from('employee_bank_accounts')
+          .delete()
+          .eq('candidate_id', targetRow.candidate_id)
+      : await supabase
+          .from('employee_bank_accounts')
+          .delete()
+          .eq('id', id);
 
     if (error) {
       setErrorMsg(error.message);
       return;
     }
+
+    // Kosongkan data rekening di Talent Pool (candidates) jika rekening dihapus
+    if (targetRow?.candidate_id) {
+      await supabase
+        .from('candidates')
+        .update({
+          bank_name: null,
+          bank_account_number: null,
+          bank_account_name: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', targetRow.candidate_id);
+    }
+
     loadData();
+  };
+
+  const getCandidateMeta = (acc: BankAccountRecord) => {
+    if (acc.candidates?.full_name || acc.candidates?.nip) {
+      return acc.candidates;
+    }
+    return candidates.find((c) => String(c.id) === String(acc.candidate_id)) || null;
   };
 
   const filteredAccounts = accounts.filter((acc) => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
+    const meta = getCandidateMeta(acc);
     return (
-      (acc.candidates?.nip || '').toLowerCase().includes(q) ||
-      (acc.candidates?.full_name || '').toLowerCase().includes(q) ||
-      acc.bank_or_ewallet_name.toLowerCase().includes(q) ||
-      acc.account_number.includes(q) ||
-      acc.account_holder_name.toLowerCase().includes(q)
+      (meta?.nip || '').toLowerCase().includes(q) ||
+      (meta?.full_name || '').toLowerCase().includes(q) ||
+      (acc.bank_or_ewallet_name || '').toLowerCase().includes(q) ||
+      (acc.account_number || '').includes(q) ||
+      (acc.account_holder_name || '').toLowerCase().includes(q)
     );
   });
+
+  const bankOptions =
+    bankOrEwallet && !BANK_DAN_EWALLET_INDONESIA.includes(bankOrEwallet)
+      ? [bankOrEwallet, ...BANK_DAN_EWALLET_INDONESIA]
+      : BANK_DAN_EWALLET_INDONESIA;
 
   return (
     <div className="space-y-6">
@@ -345,7 +534,7 @@ export default function BankAccountModule({
               className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
             >
               <option value="">-- Pilih Bank / e-Wallet --</option>
-              {BANK_DAN_EWALLET_INDONESIA.map((bank) => (
+              {bankOptions.map((bank) => (
                 <option key={bank} value={bank}>
                   {bank}
                 </option>
@@ -443,57 +632,60 @@ export default function BankAccountModule({
                   </td>
                 </tr>
               ) : (
-                filteredAccounts.map((acc) => (
-                  <tr key={acc.id} className="hover:bg-stone-50">
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
-                      {onNavigateToModule ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onNavigateToModule('talent-pool', acc.candidate_id)
-                          }
-                          className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
-                        >
-                          {acc.candidates?.nip || '-'}
-                        </button>
-                      ) : (
-                        acc.candidates?.nip || '-'
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-stone-900">
-                      {acc.candidates?.full_name || '-'}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-stone-800">
-                      {acc.bank_or_ewallet_name}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-stone-900">
-                      {acc.account_number}
-                    </td>
-                    <td className="px-4 py-3 font-semibold uppercase text-stone-800">
-                      {acc.account_holder_name}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleEdit(acc)}
-                          className="rounded-lg border border-stone-300 p-1.5 text-stone-700 hover:border-[#B87A68] hover:text-[#3B261D]"
-                          title="Edit"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(acc.id)}
-                          className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
-                          title="Hapus"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                filteredAccounts.map((acc) => {
+                  const meta = getCandidateMeta(acc);
+                  return (
+                    <tr key={acc.id} className="hover:bg-stone-50">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
+                        {onNavigateToModule ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigateToModule('talent-pool', acc.candidate_id)
+                            }
+                            className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                          >
+                            {meta?.nip || '-'}
+                          </button>
+                        ) : (
+                          meta?.nip || '-'
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-stone-900">
+                        {meta?.full_name || '-'}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-stone-800">
+                        {acc.bank_or_ewallet_name || '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-stone-900">
+                        {acc.account_number}
+                      </td>
+                      <td className="px-4 py-3 font-semibold uppercase text-stone-800">
+                        {acc.account_holder_name}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(acc)}
+                            className="rounded-lg border border-stone-300 p-1.5 text-stone-700 hover:border-[#B87A68] hover:text-[#3B261D]"
+                            title="Edit"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(acc.id)}
+                            className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                            title="Hapus"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

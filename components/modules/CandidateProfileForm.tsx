@@ -647,6 +647,47 @@ export default function CandidateProfileForm({
       setUploadingPhoto(false);
     }
   };
+  const syncBankModule = async (targetCandId: string) => {
+    if (!targetCandId) return;
+    const cleanBankName = String(bankName || '').trim();
+    const cleanAccNumber = String(bankAccountNumber || '').replace(/\D/g, '');
+    const cleanHolderName = String((String(fullName || '').trim().toUpperCase()) || fullName || '').trim().toUpperCase();
+
+    const { data: existingBankList } = await supabase
+      .from('employee_bank_accounts')
+      .select('id')
+      .eq('candidate_id', targetCandId);
+
+    if (cleanBankName || cleanAccNumber) {
+      if (Array.isArray(existingBankList) && existingBankList.length > 0) {
+        await supabase
+          .from('employee_bank_accounts')
+          .update({
+            bank_or_ewallet_name: cleanBankName,
+            account_number: cleanAccNumber,
+            account_holder_name: cleanHolderName,
+          })
+          .eq('id', existingBankList[0].id);
+      } else if (cleanBankName && cleanAccNumber) {
+        await supabase
+          .from('employee_bank_accounts')
+          .insert({
+            candidate_id: targetCandId,
+            bank_or_ewallet_name: cleanBankName,
+            account_number: cleanAccNumber,
+            account_holder_name: cleanHolderName,
+          });
+      }
+    } else if (Array.isArray(existingBankList) && existingBankList.length > 0) {
+      await supabase
+        .from('employee_bank_accounts')
+        .delete()
+        .eq('id', existingBankList[0].id);
+    }
+  };
+  // END_SYNC_BANK_MODULE
+
+
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -744,6 +785,7 @@ export default function CandidateProfileForm({
           .eq('id', existingId)
           .select()
           .single();
+        if (!updErr) { await syncBankModule(updated?.id || existingId); }
 
         if (updErr) {
           setErrorMsg(updErr.message);
@@ -771,6 +813,7 @@ export default function CandidateProfileForm({
           .insert(payload)
           .select()
           .single();
+        if (!insErr && inserted?.id) { await syncBankModule(inserted.id); }
 
         if (insErr) {
           setErrorMsg(insErr.message);
@@ -794,7 +837,8 @@ export default function CandidateProfileForm({
         onSuccess?.(inserted, false);
         onSaved?.();
       }
-    } finally {
+    }
+ finally {
       setSaving(false);
     }
   };
@@ -1294,7 +1338,8 @@ export default function CandidateProfileForm({
               className="w-full rounded-xl border border-[#B87A68]/30 bg-white px-3 py-2.5 text-xs font-bold text-[#3B261D]"
             >
               <option value="">-- Pilih Bank --</option>
-              {BANK_LIST.map((b) => (
+              {bankName && !BANK_LIST.includes(bankName) && (<option value={bankName}>{bankName}</option>)}
+                  {BANK_LIST.map((b) => (
                 <option key={b} value={b}>
                   {b}
                 </option>
