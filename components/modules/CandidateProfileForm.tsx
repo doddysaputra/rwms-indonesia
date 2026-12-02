@@ -560,7 +560,13 @@ export default function CandidateProfileForm({
 
   useEffect(() => {
     if (!ktpVillageName || postalCode) return;
-    resolveAutoPostalCode(ktpVillageName, ktpDistName, ktpCityName, setPostalCode);
+    if (!ktpVillageName) {
+                    setPostalCode('');
+                  } else {
+                    const dName = ktpDistName || ktpDistricts.find((d) => d.code === ktpDistCode)?.name || '';
+                    const cName = ktpCityName || ktpCities.find((c) => c.code === ktpCityCode)?.name || '';
+                    resolveAutoPostalCode(ktpVillageName, dName, cName, setPostalCode);
+                  }
   }, [ktpVillageName, ktpDistName, ktpCityName, postalCode]);
 
   // 5B (Domisili): Provinsi -> Kota/Kab -> Kecamatan -> Kelurahan -> Kode Pos
@@ -601,7 +607,13 @@ export default function CandidateProfileForm({
 
   useEffect(() => {
     if (!domVillageName || domicilePostalCode) return;
-    resolveAutoPostalCode(domVillageName, domDistName, domCityName, setDomicilePostalCode);
+    if (!domVillageName) {
+                    setDomicilePostalCode('');
+                  } else {
+                    const dName = domDistName || domDistricts.find((d) => d.code === domDistCode)?.name || '';
+                    const cName = domCityName || domCities.find((c) => c.code === domCityCode)?.name || '';
+                    resolveAutoPostalCode(domVillageName, dName, cName, setDomicilePostalCode);
+                  }
   }, [domVillageName, domDistName, domCityName, domicilePostalCode]);
 
   const ageInfo = calculateDetailedAge(birthDate);
@@ -1447,12 +1459,13 @@ export default function CandidateProfileForm({
                   onChange={(e) => {
                     const vName = e.target.value;
                     setKtpVillageName(vName);
-                    resolveAutoPostalCode(
-                      vName,
-                      ktpDistName,
-                      ktpCityName,
-                      setPostalCode
-                    );
+                    if (!vName) {
+                    setPostalCode('');
+                  } else {
+                    const dName = ktpDistName || ktpDistricts.find((d) => d.code === ktpDistCode)?.name || '';
+                    const cName = ktpCityName || ktpCities.find((c) => c.code === ktpCityCode)?.name || '';
+                    resolveAutoPostalCode(vName, dName, cName, setPostalCode);
+                  }
                   }}
                   className="w-full rounded-xl border border-[#B87A68]/30 bg-white px-3 py-2 text-xs font-bold text-[#3B261D]"
                 >
@@ -1621,12 +1634,13 @@ export default function CandidateProfileForm({
                   onChange={(e) => {
                     const vName = e.target.value;
                     setDomVillageName(vName);
-                    resolveAutoPostalCode(
-                      vName,
-                      domDistName,
-                      domCityName,
-                      setDomicilePostalCode
-                    );
+                    if (!vName) {
+                    setDomicilePostalCode('');
+                  } else {
+                    const dName = domDistName || domDistricts.find((d) => d.code === domDistCode)?.name || '';
+                    const cName = domCityName || domCities.find((c) => c.code === domCityCode)?.name || '';
+                    resolveAutoPostalCode(vName, dName, cName, setDomicilePostalCode);
+                  }
                   }}
                   className="w-full rounded-xl border border-[#B87A68]/30 bg-white px-3 py-2 text-xs font-bold text-[#3B261D]"
                 >
