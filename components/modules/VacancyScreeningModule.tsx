@@ -543,11 +543,78 @@ export default function VacancyScreeningModule() {
   };
   // QUOTA_PROGRESS_BAR_END
 
+  // SUMMARY_CARDS_START
+  const screeningSummary = (() => {
+    const vList = Array.isArray(vacancies) ? vacancies : [];
+    const aList = Array.isArray(applicants) ? applicants : [];
+
+    const totalQuota = vList.reduce((acc: number, v: any) => acc + Math.max(0, Number(v?.quota) || 0), 0);
+    const openVacanciesCount = vList.filter(
+      (v: any) => String(v?.status || '').trim().toUpperCase() === 'OPEN'
+    ).length;
+
+    const uniqueApplicantKeys = new Set<string>();
+    aList.forEach((a: any) => {
+      const key = String(a?.id || a?.nik || a?.email || a?.full_name || '').trim().toLowerCase();
+      if (key) uniqueApplicantKeys.add(key);
+    });
+    const totalApplicants = uniqueApplicantKeys.size;
+
+    const remainingQuota = Math.max(0, totalQuota - totalApplicants);
+    const overallFillPct =
+      totalQuota > 0 ? Math.round((totalApplicants / totalQuota) * 100) : (totalApplicants > 0 ? 100 : 0);
+
+    return {
+      totalVacancies: vList.length,
+      openVacanciesCount,
+      totalQuota,
+      totalApplicants,
+      remainingQuota,
+      overallFillPct,
+    };
+  })();
+  // SUMMARY_CARDS_END
+
   return (
-    <div className="space-y-6">
+          <div className="space-y-6">
+      <div data-screening-summary="1" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Kuota Lowongan</div>
+          <div className="mt-1 text-2xl font-bold text-slate-900">{screeningSummary.totalQuota}</div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            Dari {screeningSummary.totalVacancies} lowongan ({screeningSummary.openVacanciesCount} OPEN)
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Pelamar Masuk</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-700">{screeningSummary.totalApplicants}</div>
+          <div className="mt-1 text-[11px] text-slate-500">Terdata pada tabel screening</div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sisa Kuota Tersedia</div>
+          <div className="mt-1 text-2xl font-bold text-slate-900">{screeningSummary.remainingQuota}</div>
+          <div className="mt-1 text-[11px] text-slate-500">Selisih kuota dan pelamar masuk</div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Kuota Terisi</span>
+            <span className="text-xs font-bold text-[#3B261D]">{screeningSummary.overallFillPct}%</span>
+          </div>
+          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all"
+              style={{ width: `${Math.min(100, Math.max(0, screeningSummary.overallFillPct))}%` }}
+            />
+          </div>
+          <div className="mt-1.5 text-[11px] text-slate-500">
+            {screeningSummary.totalApplicants} dari {screeningSummary.totalQuota} kuota
+          </div>
+        </div>
+      </div>
+
       {msg && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
-          {msg}
+                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
+                    {msg}
         </div>
       )}
 
