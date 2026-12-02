@@ -29,6 +29,49 @@ export default function TalentPoolModule({
   const supabase = createClient();
 
   const [candidates, setCandidates] = useState<CandidateFullRecord[]>([]);
+  // VACANCY_CODES_STATE_START
+  const [vacancyMapByCand, setVacancyMapByCand] = useState<Record<string, string[]>>({});
+
+  useEffect(() => {
+    if (!Array.isArray(candidates) || candidates.length === 0) return;
+    let active = true;
+    (async () => {
+      try {
+        const { data: apps } = await supabase
+          .from('candidate_applications')
+          .select('candidate_id, applicant_email, vacancy_code');
+
+        const map: Record<string, string[]> = {};
+        for (const c of candidates as any[]) {
+          const set = new Set<string>();
+          String(c?.vacancy_code || '')
+            .split(/[,;|]+/)
+            .map((s) => s.trim().toUpperCase())
+            .filter(Boolean)
+            .forEach((code) => set.add(code));
+
+          const cId = String(c?.id || '').trim();
+          const cEmail = String(c?.email || '').trim().toLowerCase();
+
+          if (Array.isArray(apps)) {
+            for (const app of apps) {
+              const appCandId = String(app?.candidate_id || '').trim();
+              const appEmail = String(app?.applicant_email || '').trim().toLowerCase();
+              const appCode = String(app?.vacancy_code || '').trim().toUpperCase();
+              if (!appCode) continue;
+              if ((cId && appCandId === cId) || (cEmail && appEmail === cEmail)) {
+                set.add(appCode);
+              }
+            }
+          }
+          map[cId] = Array.from(set);
+        }
+        if (active) setVacancyMapByCand(map);
+      } catch {}
+    })();
+    return () => { active = false; };
+  }, [candidates]);
+  // VACANCY_CODES_STATE_END
   const [branches, setBranches] = useState<
     Array<{ id: string; name: string; code?: string | null }>
   >([]);
@@ -176,7 +219,8 @@ export default function TalentPoolModule({
                 <th className="px-4 py-3">Pendidikan</th>
                 <th className="px-4 py-3">Domisili</th>
                 <th className="px-4 py-3">Join Date</th>
-                <th className="px-4 py-3">Status</th>
+                <th data-col="lowongan" className="px-4 py-3">Lowongan</th>
+              <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Integrasi & Aksi</th>
               </tr>
             </thead>
@@ -236,7 +280,23 @@ export default function TalentPoolModule({
                           ? formatTanggalIndonesia(cand.join_date)
                           : '-'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td data-col="lowongan" className="whitespace-nowrap px-4 py-3">
+                  {(vacancyMapByCand[String(cand.id)] || []).length > 0 ? (
+                    <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                      {(vacancyMapByCand[String(cand.id)] || []).map((vCode) => (
+                        <span
+                          key={vCode}
+                          className="rounded-md border border-[#B87A68]/35 bg-[#FDF7F4] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]"
+                        >
+                          {vCode}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-stone-400">-</span>
+                  )}
+                </td>
+                <td className="whitespace-nowrap px-4 py-3">
                         {isNonaktif ? (
                           <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">
                             NONAKTIF ({formatTanggalIndonesia(cand.end_date)})

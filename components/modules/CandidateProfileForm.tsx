@@ -361,6 +361,62 @@ export default function CandidateProfileForm({
     if (initialData.domicile_postal_code)
       setDomicilePostalCode(String(initialData.domicile_postal_code));
   }, [initialData]);
+  // APPLIED_VACANCIES_HOOK_START
+  const [appliedVacancyCodes, setAppliedVacancyCodes] = useState<string[]>(() =>
+    String(initialData?.vacancy_code || '')
+      .split(/[,;|]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  useEffect(() => {
+    const baseSet = new Set<string>(
+      String(initialData?.vacancy_code || '')
+        .split(/[,;|]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    );
+    const activeSel = typeof selectedVacancyCode !== 'undefined' ? String(selectedVacancyCode || '').trim().toUpperCase() : '';
+    if (activeSel) {
+      baseSet.add(activeSel);
+    }
+    setAppliedVacancyCodes(Array.from(baseSet));
+
+    const candId = String(initialData?.id || '').trim();
+    const candEmail = String(initialData?.email || '').trim().toLowerCase();
+    if (!candId && !candEmail) return;
+
+    let active = true;
+    (async () => {
+      try {
+        const merged = new Set<string>(baseSet);
+        if (candId) {
+          const { data: byId } = await supabase
+            .from('candidate_applications')
+            .select('vacancy_code')
+            .eq('candidate_id', candId);
+          (byId || []).forEach((r: any) => {
+            if (r?.vacancy_code) merged.add(String(r.vacancy_code).trim().toUpperCase());
+          });
+        }
+        if (candEmail) {
+          const { data: byEmail } = await supabase
+            .from('candidate_applications')
+            .select('vacancy_code')
+            .ilike('applicant_email', candEmail);
+          (byEmail || []).forEach((r: any) => {
+            if (r?.vacancy_code) merged.add(String(r.vacancy_code).trim().toUpperCase());
+          });
+        }
+        if (active) setAppliedVacancyCodes(Array.from(merged));
+      } catch {}
+    })();
+
+    return () => { active = false; };
+  }, [initialData?.id, initialData?.email, initialData?.vacancy_code, selectedVacancyCode]);
+  // APPLIED_VACANCIES_HOOK_END
+
+
 
   // Muat Cabang & Daftar Provinsi
   useEffect(() => {
@@ -880,6 +936,19 @@ export default function CandidateProfileForm({
               {nip || 'AUTO-GENERATE (BII-YYYYMM-XXXX)'}
             </span>
           </p>
+            {appliedVacancyCodes.length > 0 && (
+              <div data-badge="applied-vacancies" className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-stone-600">Lowongan Dilamar:</span>
+                {appliedVacancyCodes.map((code) => (
+                  <span
+                    key={code}
+                    className="rounded-md border border-[#B87A68]/40 bg-[#FDF7F4] px-2 py-0.5 font-mono text-xs font-extrabold text-[#3B261D]"
+                  >
+                    {code}
+                  </span>
+                ))}
+              </div>
+            )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

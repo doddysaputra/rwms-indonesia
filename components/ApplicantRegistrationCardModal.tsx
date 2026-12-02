@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Printer, QrCode, ShieldCheck, X } from 'lucide-react';
 
 export interface ApplicantCardData {
@@ -64,6 +65,7 @@ function NipQrSvg({ value }: { value: string }) {
     return matrix;
   }, [value]);
 
+
   return (
     <svg
       viewBox="0 0 21 21"
@@ -91,6 +93,76 @@ export default function ApplicantRegistrationCardModal({
   const handlePrint = () => {
     window.print();
   };
+
+  
+  // CARD_VACANCY_SYNC_START
+  const [resolvedVacancyCodes, setResolvedVacancyCodes] = useState<string[]>([]);
+
+  useEffect(() => {
+    const baseCodes = new Set<string>(
+      String((data as any)?.vacancy_code || '')
+        .split(/[,;|]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    );
+    setResolvedVacancyCodes(Array.from(baseCodes));
+
+    if (!data) return;
+    let active = true;
+
+    (async () => {
+      try {
+        const supabase = createClient();
+        const merged = new Set<string>(baseCodes);
+        let candId = String((data as any)?.id || '').trim();
+        const candNip = String((data as any)?.nip || '').trim();
+
+        if (!candId && candNip) {
+          const { data: candRow } = await supabase
+            .from('candidates')
+            .select('id, vacancy_code')
+            .eq('nip', candNip)
+            .maybeSingle();
+          if (candRow?.id) candId = String(candRow.id);
+          if (candRow?.vacancy_code) {
+            String(candRow.vacancy_code)
+              .split(/[,;|]+/)
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean)
+              .forEach((c) => merged.add(c));
+          }
+        }
+
+        if (candId) {
+          const { data: apps } = await supabase
+            .from('candidate_applications')
+            .select('vacancy_code')
+            .eq('candidate_id', candId);
+          (apps || []).forEach((r: any) => {
+            if (r?.vacancy_code) {
+              merged.add(String(r.vacancy_code).trim().toUpperCase());
+            }
+          });
+        }
+
+        if (active) setResolvedVacancyCodes(Array.from(merged));
+      } catch {}
+    })();
+
+    return () => { active = false; };
+  }, [data]);
+
+  const mergedLowonganCabang = (() => {
+    const branchText = String((data as any)?.branch_label || '').trim();
+    if (resolvedVacancyCodes.length > 0 && branchText) {
+      return `${resolvedVacancyCodes.join(', ')} — ${branchText}`;
+    }
+    if (resolvedVacancyCodes.length > 0) {
+      return resolvedVacancyCodes.join(', ');
+    }
+    return branchText || 'Umum';
+  })();
+  // CARD_VACANCY_SYNC_END
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
@@ -200,9 +272,7 @@ export default function ApplicantRegistrationCardModal({
                   <span className="text-[10px] font-bold uppercase text-stone-500">
                     Jenis Kelamin
                   </span>
-                  <p className="font-bold text-[#3B261D]">
-                    {data.gender || '-'}
-                  </p>
+                  <p className="font-bold text-[#3B261D]">{data.gender || '-'}</p>
                 </div>
               </div>
 
@@ -228,9 +298,7 @@ export default function ApplicantRegistrationCardModal({
                   <span className="text-[10px] font-bold uppercase text-stone-500">
                     Lowongan / Cabang
                   </span>
-                  <p className="font-bold text-[#3B261D]">
-                    {data.vacancy_code || data.branch_label || 'Umum'}
-                  </p>
+                  <p className="font-bold text-[#3B261D]">{mergedLowonganCabang}</p>
                 </div>
               </div>
             </div>
