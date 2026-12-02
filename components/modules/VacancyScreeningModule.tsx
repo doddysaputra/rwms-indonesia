@@ -14,6 +14,7 @@ export default function VacancyScreeningModule() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [screeningSearch, setScreeningSearch] = useState('');
+  const [screeningStatusFilter, setScreeningStatusFilter] = useState('ALL');
 
   // Form Lowongan Baru
   const [title, setTitle] = useState('');
@@ -322,6 +323,10 @@ export default function VacancyScreeningModule() {
   
   // SCREENING_SEARCH_FILTER_START
   const filteredApplicants = applicants.filter((a: any) => {
+    const statusVal = String(a?.screening_status || '').trim().toUpperCase();
+    if (screeningStatusFilter !== 'ALL' && statusVal !== screeningStatusFilter) {
+      return false;
+    }
     const q = screeningSearch.trim().toLowerCase();
     if (!q) return true;
     const nameMatch = String(a?.full_name || '').toLowerCase().includes(q);
@@ -450,20 +455,35 @@ export default function VacancyScreeningModule() {
       {/* Pipeline Screening Pelamar */}
       <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Screening Pelamar &amp; Hasil Samapta ({filteredApplicants.length}{screeningSearch.trim() ? ` dari ${applicants.length}` : ''})
-          </h3>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-            <input
-              type="text"
-              value={screeningSearch}
-              onChange={(e) => setScreeningSearch(e.target.value)}
-              placeholder="Cari Nama / NIK / Kode Lowongan..."
-              className="w-64 rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-[#B87A68] focus:outline-none"
-            />
+            <h3 className="text-sm font-bold text-slate-900">
+              Screening Pelamar &amp; Hasil Samapta ({filteredApplicants.length}{(screeningSearch.trim() || screeningStatusFilter !== 'ALL') ? ` dari ${applicants.length}` : ''})
+            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={screeningStatusFilter}
+                onChange={(e) => setScreeningStatusFilter(e.target.value)}
+                aria-label="Filter Status Screening"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#B87A68] focus:outline-none"
+              >
+                <option value="ALL">Semua Status</option>
+                <option value="SCREENING">SCREENING</option>
+                <option value="APPLIED">APPLIED</option>
+                <option value="PASSED">PASSED</option>
+                <option value="PROMOTED">PROMOTED</option>
+                <option value="REJECTED">REJECTED</option>
+              </select>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={screeningSearch}
+                  onChange={(e) => setScreeningSearch(e.target.value)}
+                  placeholder="Cari Nama / NIK / Kode Lowongan..."
+                  className="w-64 rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-[#B87A68] focus:outline-none"
+                />
+              </div>
+            </div>
           </div>
-        </div>
         {loading ? (
           <p className="text-xs text-slate-500">Memuat data pelamar...</p>
         ) : (
@@ -483,9 +503,7 @@ export default function VacancyScreeningModule() {
                 {filteredApplicants.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-6 px-3 text-center text-xs text-slate-500">
-                      {screeningSearch.trim()
-                        ? 'Tidak ada pelamar yang sesuai dengan kata kunci pencarian.'
-                        : 'Belum ada data pelamar.'}
+                      {(screeningSearch.trim() || screeningStatusFilter !== 'ALL') ? 'Tidak ada pelamar yang sesuai dengan filter pencarian.' : 'Belum ada data pelamar.'}
                     </td>
                   </tr>
                 )}
