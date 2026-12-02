@@ -60,6 +60,7 @@ export default function SatpamKtaModule({
   const [records, setRecords] = useState<SatpamKtaRecord[]>([]);
   const [candidates, setCandidates] = useState<CandidateOption[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -540,7 +541,20 @@ export default function SatpamKtaModule({
           <h3 className="text-sm font-bold text-[#3B261D]">
             Database KTA & Ijazah Pendidikan Satpam
           </h3>
-          <div className="relative">
+          <div data-kta-filter-bar="1" className="flex flex-wrap items-center gap-2.5">
+<select
+  data-kta-status-filter="1"
+  value={statusFilter}
+  onChange={(e) => setStatusFilter(e.target.value)}
+  aria-label="Filter Status Aktivasi KTA"
+  className="h-10 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-[#3B261D] shadow-xs outline-none transition focus:border-[#6F4E37] focus:ring-2 focus:ring-[#6F4E37]/20"
+>
+  <option value="ALL">Semua Status Aktivasi</option>
+  <option value="AKTIF">Aktif</option>
+  <option value="KADALUARSA">Tidak Aktif / Kadaluarsa</option>
+  <option value="BELUM_ADA">Tidak Aktif / Belum Ada KTA</option>
+</select>
+<div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
             <input
               type="text"
@@ -550,6 +564,7 @@ export default function SatpamKtaModule({
               className="w-64 rounded-lg border border-stone-300 py-1.5 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
             />
           </div>
+</div>
         </div>
 
         <div className="overflow-x-auto">
@@ -569,6 +584,9 @@ export default function SatpamKtaModule({
   {(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
     const filtered = integratedKtaRows.filter((r: any) => {
+      if (statusFilter === 'AKTIF' && !r.isActive) return false;
+      if (statusFilter === 'KADALUARSA' && !String(r.activationLabel || '').toUpperCase().includes('KADALUARSA')) return false;
+      if (statusFilter === 'BELUM_ADA' && !String(r.activationLabel || '').toUpperCase().includes('BELUM ADA')) return false;
       if (!q) return true;
       return (
         String(r.nip || '').toLowerCase().includes(q) ||
