@@ -372,7 +372,7 @@ export default function CandidateProfileForm({
         if (data) setBranches(data);
       });
 
-    fetch('https://www.emsifa.com/api-wilayah-indonesia/api/provinces.json')
+    fetch("/api/wilayah?type=provinces")
       .then((res) => res.json())
       .then((list: Array<{ id: string; name: string }>) => {
         setProvinces(list.map((p) => ({ code: p.id, name: p.name })));
@@ -387,51 +387,19 @@ export default function CandidateProfileForm({
     cityName: string,
     setter: (val: string) => void
   ) => {
-    if (!villageName) return;
+    const v = String(villageName || "").trim();
+    if (!v) return;
     try {
-      const q = encodeURIComponent(
-        `${villageName} ${districtName}`.trim()
-      );
-      const res = await fetch(`https://kodepos.vercel.app/search?q=${q}`);
+      const params = new URLSearchParams({
+        village: v,
+        district: String(districtName || "").trim(),
+        city: String(cityName || "").trim(),
+      });
+      const res = await fetch(`/api/kodepos?${params.toString()}`);
       if (res.ok) {
-        const json = await res.json();
-        const rows = Array.isArray(json?.data) ? json.data : [];
-        if (rows.length > 0) {
-          const exact =
-            rows.find(
-              (r: Record<string, unknown>) =>
-                String(r.village || '')
-                  .toLowerCase()
-                  .includes(villageName.toLowerCase()) &&
-                (!cityName ||
-                  String(r.regency || '')
-                    .toLowerCase()
-                    .includes(
-                      cityName
-                        .toLowerCase()
-                        .replace(/^kota\s+|^kabupaten\s+/i, '')
-                    ))
-            ) || rows[0];
-          if (exact?.code) {
-            setter(String(exact.code));
-            return;
-          }
-        }
-      }
-    } catch {
-      // Lanjut ke fallback API kedua
-    }
-
-    try {
-      const q2 = encodeURIComponent(villageName);
-      const res2 = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=id&q=${q2}`
-      );
-      if (res2.ok) {
-        const arr = await res2.json();
-        const foundZip = arr?.[0]?.address?.postcode;
-        if (foundZip) {
-          setter(String(foundZip).slice(0, 5));
+        const data = await res.json();
+        if (data?.postalCode) {
+          setter(String(data.postalCode));
         }
       }
     } catch {
@@ -443,7 +411,7 @@ export default function CandidateProfileForm({
   useEffect(() => {
     if (!ktpProvCode) return;
     fetch(
-      `https://www.emsifa.com/api-wilayah-indonesia/api/regencies/${ktpProvCode}.json`
+      `/api/wilayah?type=regencies&id=${ktpProvCode}`
     )
       .then((r) => r.json())
       .then((list: Array<{ id: string; name: string }>) =>
@@ -455,7 +423,7 @@ export default function CandidateProfileForm({
   useEffect(() => {
     if (!ktpCityCode) return;
     fetch(
-      `https://www.emsifa.com/api-wilayah-indonesia/api/districts/${ktpCityCode}.json`
+      `/api/wilayah?type=districts&id=${ktpCityCode}`
     )
       .then((r) => r.json())
       .then((list: Array<{ id: string; name: string }>) =>
@@ -467,7 +435,7 @@ export default function CandidateProfileForm({
   useEffect(() => {
     if (!ktpDistCode) return;
     fetch(
-      `https://www.emsifa.com/api-wilayah-indonesia/api/villages/${ktpDistCode}.json`
+      `/api/wilayah?type=villages&id=${ktpDistCode}`
     )
       .then((r) => r.json())
       .then((list: Array<{ id: string; name: string }>) =>
@@ -480,7 +448,7 @@ export default function CandidateProfileForm({
   useEffect(() => {
     if (!domProvCode) return;
     fetch(
-      `https://www.emsifa.com/api-wilayah-indonesia/api/regencies/${domProvCode}.json`
+      `/api/wilayah?type=regencies&id=${domProvCode}`
     )
       .then((r) => r.json())
       .then((list: Array<{ id: string; name: string }>) =>
@@ -492,7 +460,7 @@ export default function CandidateProfileForm({
   useEffect(() => {
     if (!domCityCode) return;
     fetch(
-      `https://www.emsifa.com/api-wilayah-indonesia/api/districts/${domCityCode}.json`
+      `/api/wilayah?type=districts&id=${domCityCode}`
     )
       .then((r) => r.json())
       .then((list: Array<{ id: string; name: string }>) =>
@@ -504,7 +472,7 @@ export default function CandidateProfileForm({
   useEffect(() => {
     if (!domDistCode) return;
     fetch(
-      `https://www.emsifa.com/api-wilayah-indonesia/api/villages/${domDistCode}.json`
+      `/api/wilayah?type=villages&id=${domDistCode}`
     )
       .then((r) => r.json())
       .then((list: Array<{ id: string; name: string }>) =>
@@ -533,6 +501,108 @@ export default function CandidateProfileForm({
     ktpVillageName,
     postalCode,
   ]);
+
+  // Hidrasi otomatis Nama Wilayah tersimpan -> Kode Wilayah (agar dropdown 5A & 5B langsung lengkap saat akun dibuka)
+  const normRegionName = (val: string) =>
+    String(val || "")
+      .toUpperCase()
+      .replace(/^(KABUPATEN|KAB\.|KOTA ADMINISTRASI|KOTA|KECAMATAN|KEC\.|KELURAHAN|KEL\.|DESA)\s+/g, "")
+      .replace(/[^A-Z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const findRegionByName = (list: RegionOption[], targetName: string) => {
+    const raw = String(targetName || "").trim();
+    if (!raw || !Array.isArray(list) || list.length === 0) return undefined;
+    const upper = raw.toUpperCase();
+    const norm = normRegionName(raw);
+    return (
+      list.find((item) => item.name.toUpperCase().trim() === upper) ||
+      list.find((item) => normRegionName(item.name) === norm)
+    );
+  };
+
+  // 5A (KTP): Provinsi -> Kota/Kab -> Kecamatan -> Kelurahan -> Kode Pos
+  useEffect(() => {
+    if (!ktpProvName || provinces.length === 0) return;
+    const hit = findRegionByName(provinces, ktpProvName);
+    if (hit && hit.code !== ktpProvCode) {
+      setKtpProvCode(hit.code);
+      setKtpCityCode("");
+      setKtpDistCode("");
+    }
+  }, [ktpProvName, provinces, ktpProvCode]);
+
+  useEffect(() => {
+    if (!ktpProvCode || !ktpCityName || ktpCities.length === 0) return;
+    const hit = findRegionByName(ktpCities, ktpCityName);
+    if (hit && hit.code !== ktpCityCode) {
+      setKtpCityCode(hit.code);
+      setKtpDistCode("");
+    }
+  }, [ktpProvCode, ktpCityName, ktpCities, ktpCityCode]);
+
+  useEffect(() => {
+    if (!ktpCityCode || !ktpDistName || ktpDistricts.length === 0) return;
+    const hit = findRegionByName(ktpDistricts, ktpDistName);
+    if (hit && hit.code !== ktpDistCode) {
+      setKtpDistCode(hit.code);
+    }
+  }, [ktpCityCode, ktpDistName, ktpDistricts, ktpDistCode]);
+
+  useEffect(() => {
+    if (!ktpVillageName || ktpVillages.length === 0) return;
+    const hit = findRegionByName(ktpVillages, ktpVillageName);
+    if (hit && hit.name !== ktpVillageName) {
+      setKtpVillageName(hit.name);
+    }
+  }, [ktpVillageName, ktpVillages]);
+
+  useEffect(() => {
+    if (!ktpVillageName || postalCode) return;
+    resolveAutoPostalCode(ktpVillageName, ktpDistName, ktpCityName, setPostalCode);
+  }, [ktpVillageName, ktpDistName, ktpCityName, postalCode]);
+
+  // 5B (Domisili): Provinsi -> Kota/Kab -> Kecamatan -> Kelurahan -> Kode Pos
+  useEffect(() => {
+    if (!domProvName || provinces.length === 0) return;
+    const hit = findRegionByName(provinces, domProvName);
+    if (hit && hit.code !== domProvCode) {
+      setDomProvCode(hit.code);
+      setDomCityCode("");
+      setDomDistCode("");
+    }
+  }, [domProvName, provinces, domProvCode]);
+
+  useEffect(() => {
+    if (!domProvCode || !domCityName || domCities.length === 0) return;
+    const hit = findRegionByName(domCities, domCityName);
+    if (hit && hit.code !== domCityCode) {
+      setDomCityCode(hit.code);
+      setDomDistCode("");
+    }
+  }, [domProvCode, domCityName, domCities, domCityCode]);
+
+  useEffect(() => {
+    if (!domCityCode || !domDistName || domDistricts.length === 0) return;
+    const hit = findRegionByName(domDistricts, domDistName);
+    if (hit && hit.code !== domDistCode) {
+      setDomDistCode(hit.code);
+    }
+  }, [domCityCode, domDistName, domDistricts, domDistCode]);
+
+  useEffect(() => {
+    if (!domVillageName || domVillages.length === 0) return;
+    const hit = findRegionByName(domVillages, domVillageName);
+    if (hit && hit.name !== domVillageName) {
+      setDomVillageName(hit.name);
+    }
+  }, [domVillageName, domVillages]);
+
+  useEffect(() => {
+    if (!domVillageName || domicilePostalCode) return;
+    resolveAutoPostalCode(domVillageName, domDistName, domCityName, setDomicilePostalCode);
+  }, [domVillageName, domDistName, domCityName, domicilePostalCode]);
 
   const ageInfo = calculateDetailedAge(birthDate);
 
