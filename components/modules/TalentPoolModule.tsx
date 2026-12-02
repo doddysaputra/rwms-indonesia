@@ -72,6 +72,48 @@ export default function TalentPoolModule({
     return () => { active = false; };
   }, [candidates]);
   // VACANCY_CODES_STATE_END
+  // VACANCY_DROPDOWN_STATE_START
+  const [vacancyFilter, setVacancyFilter] = useState<string>('ALL');
+  const [vacancyTitleMap, setVacancyTitleMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { data: vacs } = await supabase
+          .from('job_vacancies')
+          .select('code, title');
+        if (active && Array.isArray(vacs)) {
+          const tMap: Record<string, string> = {};
+          vacs.forEach((v: any) => {
+            const c = String(v?.code || '').trim().toUpperCase();
+            const t = String(v?.title || '').trim();
+            if (c && t) tMap[c] = t;
+          });
+          setVacancyTitleMap(tMap);
+        }
+      } catch {}
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const allVacancyFilterOptions = (() => {
+    const codeSet = new Set<string>(Object.keys(vacancyTitleMap));
+    Object.values(vacancyMapByCand).forEach((arr) => {
+      (arr || []).forEach((c) => {
+        if (c) codeSet.add(String(c).trim().toUpperCase());
+      });
+    });
+    (candidates as any[]).forEach((c) => {
+      String(c?.vacancy_code || '')
+        .split(/[,;|]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+        .forEach((codeItem) => codeSet.add(codeItem));
+    });
+    return Array.from(codeSet).sort((a, b) => a.localeCompare(b));
+  })();
+  // VACANCY_DROPDOWN_STATE_END
   const [branches, setBranches] = useState<
     Array<{ id: string; name: string; code?: string | null }>
   >([]);
@@ -126,6 +168,15 @@ export default function TalentPoolModule({
   }, [loadData]);
 
   const filteredCandidates = candidates.filter((c) => {
+    // VACANCY_DROPDOWN_FILTER_START
+    if (vacancyFilter !== 'ALL') {
+      const _dropCodes = Array.from(new Set([
+        ...(vacancyMapByCand[String(c.id)] || []),
+        ...String((c as any)?.vacancy_code || '').split(/[,;|]+/).map((s: string) => s.trim().toUpperCase()).filter(Boolean),
+      ]));
+      if (!_dropCodes.includes(vacancyFilter)) return false;
+    }
+    // VACANCY_DROPDOWN_FILTER_END
     // VACANCY_SEARCH_FILTER_START
     const _qVac = String(searchQuery || '').toLowerCase().trim();
     if (_qVac) {
@@ -156,7 +207,20 @@ export default function TalentPoolModule({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+          <select
+              value={vacancyFilter}
+              onChange={(e) => setVacancyFilter(e.target.value)}
+              aria-label="Filter Kode Lowongan"
+              className="rounded-xl border border-[#E5D5CC] bg-white px-3 py-2.5 text-sm font-medium text-[#3B261D] focus:border-[#B87A68] focus:outline-none"
+            >
+              <option value="ALL">Semua Kode Lowongan</option>
+              {allVacancyFilterOptions.map((vCode) => (
+                <option key={vCode} value={vCode}>
+                  {vacancyTitleMap[vCode] ? `${vCode} — ${vacancyTitleMap[vCode]}` : vCode}
+                </option>
+              ))}
+            </select>
+            <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
             <input
               type="text"
