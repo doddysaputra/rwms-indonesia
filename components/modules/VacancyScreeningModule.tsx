@@ -518,6 +518,31 @@ export default function VacancyScreeningModule() {
   };
   // QUOTA_APPLICANTS_END
 
+  // QUOTA_PROGRESS_BAR_START
+  const getVacancyQuotaMetrics = (vacancyCode: any, quotaRaw: any) => {
+    const matched = typeof getVacancyApplicantCount === 'function'
+      ? getVacancyApplicantCount(vacancyCode)
+      : 0;
+    const quotaNum = Math.max(0, Number(quotaRaw) || 0);
+    const rawPct = quotaNum > 0 ? Math.round((matched / quotaNum) * 100) : (matched > 0 ? 100 : 0);
+    const barPct = Math.min(100, Math.max(0, rawPct));
+    const barColor =
+      rawPct >= 100
+        ? 'bg-rose-600'
+        : rawPct >= 60
+        ? 'bg-amber-500'
+        : 'bg-emerald-600';
+    const textColor =
+      rawPct >= 100
+        ? 'text-rose-700'
+        : rawPct >= 60
+        ? 'text-amber-700'
+        : 'text-emerald-700';
+
+    return { matched, quotaNum, rawPct, barPct, barColor, textColor };
+  };
+  // QUOTA_PROGRESS_BAR_END
+
   return (
     <div className="space-y-6">
       {msg && (
@@ -618,11 +643,27 @@ export default function VacancyScreeningModule() {
                   <td className="py-2 px-3 font-mono">{v.code}</td>
                   <td className="py-2 px-3 font-semibold">{v.title}</td>
                   <td className="py-2 px-3">{v.branches?.name}</td>
-                  <td className="py-2.5 px-3">
-                    <div className="font-semibold text-slate-900">{v.quota}</div>
-                    <span data-quota-applicants="1" className="text-[11px] font-medium text-emerald-700">
-                      {getVacancyApplicantCount((v as any)?.code)} Pelamar Masuk
-                    </span>
+                  <td className="py-2.5 px-3 min-w-[140px]">
+                    {(() => {
+                      const m = getVacancyQuotaMetrics((v as any)?.code, v.quota);
+                      return (
+                        <div className="space-y-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="font-semibold text-slate-900">{m.quotaNum}</span>
+                            <span className={`text-[11px] font-bold ${m.textColor}`}>{m.rawPct}%</span>
+                          </div>
+                          <div data-quota-bar="1" className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className={`h-full rounded-full transition-all ${m.barColor}`}
+                              style={{ width: `${m.barPct}%` }}
+                            />
+                          </div>
+                          <div data-quota-applicants="1" className="text-[11px] font-medium text-slate-600">
+                            {m.matched} / {m.quotaNum} Pelamar Masuk
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </td>
                 <td className="py-2 px-3">
                     <span
