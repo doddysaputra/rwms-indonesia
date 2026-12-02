@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { Plus, UserPlus, CheckCircle2, XCircle } from 'lucide-react';
+import { Plus, UserPlus, CheckCircle2, XCircle, Search } from 'lucide-react';
 import type { Applicant, Branch, JobVacancy, Position } from '@/types/database.types';
 
 export default function VacancyScreeningModule() {
@@ -13,6 +13,7 @@ export default function VacancyScreeningModule() {
   const [positions, setPositions] = useState<Position[]>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
+  const [screeningSearch, setScreeningSearch] = useState('');
 
   // Form Lowongan Baru
   const [title, setTitle] = useState('');
@@ -318,6 +319,22 @@ export default function VacancyScreeningModule() {
   };
   // SCREENING_VACANCY_END
 
+  
+  // SCREENING_SEARCH_FILTER_START
+  const filteredApplicants = applicants.filter((a: any) => {
+    const q = screeningSearch.trim().toLowerCase();
+    if (!q) return true;
+    const nameMatch = String(a?.full_name || '').toLowerCase().includes(q);
+    const nikMatch = String(a?.nik || '').toLowerCase().includes(q);
+    const vCodes = [
+      ...(typeof getScreeningVacancyCodes === 'function' ? getScreeningVacancyCodes(a) : []),
+      ...String(a?.vacancy_code || '').split(/[,;|]+/).map((s: string) => s.trim()),
+    ];
+    const vacMatch = vCodes.some((vCode) => vCode.toLowerCase().includes(q));
+    return nameMatch || nikMatch || vacMatch;
+  });
+  // SCREENING_SEARCH_FILTER_END
+
   return (
     <div className="space-y-6">
       {msg && (
@@ -432,9 +449,21 @@ export default function VacancyScreeningModule() {
 
       {/* Pipeline Screening Pelamar */}
       <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">
-          Screening Pelamar &amp; Hasil Samapta ({applicants.length})
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Screening Pelamar &amp; Hasil Samapta ({filteredApplicants.length}{screeningSearch.trim() ? ` dari ${applicants.length}` : ''})
+          </h3>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={screeningSearch}
+              onChange={(e) => setScreeningSearch(e.target.value)}
+              placeholder="Cari Nama / NIK / Kode Lowongan..."
+              className="w-64 rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-[#B87A68] focus:outline-none"
+            />
+          </div>
+        </div>
         {loading ? (
           <p className="text-xs text-slate-500">Memuat data pelamar...</p>
         ) : (
@@ -451,7 +480,16 @@ export default function VacancyScreeningModule() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {applicants.map((a) => (
+                {filteredApplicants.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-3 text-center text-xs text-slate-500">
+                      {screeningSearch.trim()
+                        ? 'Tidak ada pelamar yang sesuai dengan kata kunci pencarian.'
+                        : 'Belum ada data pelamar.'}
+                    </td>
+                  </tr>
+                )}
+                {filteredApplicants.map((a) => (
                   <tr key={a.id}>
                     <td className="py-2.5 px-3">
                       <div className="font-semibold text-slate-900">{a.full_name}</div>
