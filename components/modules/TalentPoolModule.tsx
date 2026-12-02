@@ -269,13 +269,81 @@ export default function TalentPoolModule({
     );
   });
 
+  // TP_SUMMARY_CARDS_START
+  const tpSummary = (() => {
+    const allList = Array.isArray(candidates) ? candidates : [];
+    const shownList = Array.isArray(filteredCandidates) ? filteredCandidates : [];
+    const getCodesForCand = (c: any): string[] => {
+      const mapped = vacancyMapByCand[String(c?.id || '')] || [];
+      const raw = String(c?.vacancy_code || '')
+        .split(/[,;|]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      return Array.from(new Set([...mapped, ...raw]));
+    };
+    const totalAll = allList.length;
+    const withVacancy = allList.filter((c: any) => getCodesForCand(c).length > 0).length;
+    const withoutVacancy = Math.max(0, totalAll - withVacancy);
+    const multiVacancy = allList.filter((c: any) => getCodesForCand(c).length > 1).length;
+    const coveragePct = totalAll > 0 ? Math.round((withVacancy / totalAll) * 100) : 0;
+    return {
+      totalAll,
+      shownCount: shownList.length,
+      withVacancy,
+      withoutVacancy,
+      multiVacancy,
+      coveragePct,
+    };
+  })();
+  // TP_SUMMARY_CARDS_END
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-        <div>
-          <h2 className="text-lg font-bold text-[#3B261D]">
-            Data Diri Tenaga Kerja & Talent Pool
+        <div data-tp-header-summary-row="1" className="mb-4 flex flex-col gap-4 xl:flex-row xl:items-center">
+        <div data-tp-title-left="1" className="xl:w-56 shrink-0">
+          <h2 className="text-lg font-bold leading-snug text-[#3B261D]">
+            Data Diri Tenaga Kerja &amp; Talent Pool
           </h2>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div data-tp-summary="1" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-[#E5D5CC] bg-white p-4 shadow-sm">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7A5C4E]">Total Tenaga Kerja</div>
+          <div className="mt-1 text-2xl font-bold text-[#3B261D]">{tpSummary.totalAll}</div>
+          <div className="mt-1 text-[11px] text-[#7A5C4E]">Tampil: {tpSummary.shownCount} data sesuai filter</div>
+        </div>
+        <div className="rounded-xl border border-[#E5D5CC] bg-white p-4 shadow-sm">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7A5C4E]">Terhubung Kode Lowongan</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-700">{tpSummary.withVacancy}</div>
+          <div className="mt-1 text-[11px] text-[#7A5C4E]">{tpSummary.multiVacancy} pelamar pilih &gt;1 lowongan</div>
+        </div>
+        <div className="rounded-xl border border-[#E5D5CC] bg-white p-4 shadow-sm">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7A5C4E]">Tanpa Kode Lowongan</div>
+          <div className="mt-1 text-2xl font-bold text-[#3B261D]">{tpSummary.withoutVacancy}</div>
+          <div className="mt-1 text-[11px] text-[#7A5C4E]">Belum memilih kode lowongan</div>
+        </div>
+        <div className="rounded-xl border border-[#E5D5CC] bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#7A5C4E]">Cakupan Lowongan</span>
+            <span className="text-xs font-bold text-[#3B261D]">{tpSummary.coveragePct}%</span>
+          </div>
+          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[#F3E9E2]">
+            <div
+              className="h-full rounded-full bg-[#B87A68] transition-all"
+              style={{ width: `${Math.min(100, Math.max(0, tpSummary.coveragePct))}%` }}
+            />
+          </div>
+          <div className="mt-1.5 text-[11px] text-[#7A5C4E]">
+            {tpSummary.withVacancy} dari {tpSummary.totalAll} tenaga kerja
+          </div>
+        </div>
+      </div>
+        </div>
+      </div>
+
+        <div>
+          
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -401,7 +469,6 @@ export default function TalentPoolModule({
               ) : (
                 filteredCandidates.map((cand) => {
                   const isNonaktif = Boolean(cand.end_date);
-
   return (
                     <tr key={cand.id} className="hover:bg-stone-50">
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
@@ -418,7 +485,7 @@ export default function TalentPoolModule({
                       </td>
                       <td className="px-4 py-3 font-semibold text-stone-900">
                         <div className="flex items-center gap-2">
-                          <User className="h-4 w-4 text-[#B87A68]" />
+                                <User className="h-4 w-4 text-[#B87A68]" />
                           <span>{cand.full_name}</span>
                         </div>
                       </td>
