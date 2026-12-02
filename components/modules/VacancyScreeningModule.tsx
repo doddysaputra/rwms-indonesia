@@ -415,6 +415,83 @@ export default function VacancyScreeningModule() {
   };
   // SCREENING_EXPORT_CSV_END
 
+  // VACANCIES_EXPORT_CSV_START
+  const handleExportVacanciesCsv = () => {
+    const rowsToExport = vacancies || [];
+    if (rowsToExport.length === 0) {
+      window.alert('Tidak ada data lowongan kerja untuk diekspor.');
+      return;
+    }
+
+    const escapeCsvCell = (val: any, forceText = false) => {
+      const str = String(val ?? '-').replace(/\r?\n/g, ' ').trim() || '-';
+      if (forceText && str !== '-') {
+        return `="${str.replace(/"/g, '""')}"`;
+      }
+      if (/[",;]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const headers = [
+      'No',
+      'Kode Lowongan',
+      'Judul Lowongan',
+      'Posisi / Jabatan',
+      'Cabang / Penempatan',
+      'Kota',
+      'Kuota',
+      'Jumlah Pelamar Masuk',
+      'Rentang Gaji',
+      'Status',
+    ];
+
+    const csvLines = [headers.join(',')];
+    rowsToExport.forEach((v: any, idx: number) => {
+      const vCode = String(v?.code || '').trim().toUpperCase();
+      const matchedCount = (applicants || []).filter((a: any) => {
+        const codes = Array.from(
+          new Set([
+            ...(typeof getScreeningVacancyCodes === 'function' ? getScreeningVacancyCodes(a) : []),
+            ...String(a?.vacancy_code || '')
+              .split(/[,;|]+/)
+              .map((s: string) => s.trim().toUpperCase())
+              .filter(Boolean),
+          ])
+        );
+        return vCode && codes.includes(vCode);
+      }).length;
+
+      const rowCells = [
+        String(idx + 1),
+        escapeCsvCell(vCode, true),
+        escapeCsvCell(v?.title),
+        escapeCsvCell(v?.positions?.title),
+        escapeCsvCell(v?.branches?.name),
+        escapeCsvCell(v?.branches?.city),
+        String(v?.quota ?? 0),
+        String(matchedCount),
+        escapeCsvCell(v?.salary_range),
+        escapeCsvCell(v?.status),
+      ];
+      csvLines.push(rowCells.join(','));
+    });
+
+    const bom = '\uFEFF';
+    const blob = new Blob([bom + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const todayStr = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.setAttribute('download', `Daftar_Lowongan_Kerja_PT_BII_${todayStr}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+  // VACANCIES_EXPORT_CSV_END
+
   return (
     <div className="space-y-6">
       {msg && (
@@ -483,7 +560,20 @@ export default function VacancyScreeningModule() {
 
       {/* Daftar Lowongan */}
       <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">Daftar Lowongan Kerja ({vacancies.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Daftar Lowongan Kerja ({vacancies.length})
+          </h3>
+          <button
+            type="button"
+            data-btn="vacancies-export-csv"
+            onClick={handleExportVacanciesCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Export CSV / Excel
+          </button>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b text-slate-600">
