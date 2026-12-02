@@ -492,6 +492,32 @@ export default function VacancyScreeningModule() {
   };
   // VACANCIES_EXPORT_CSV_END
 
+  // QUOTA_APPLICANTS_START
+  const getVacancyApplicantCount = (vacancyCode: any): number => {
+    const targetCode = String(vacancyCode || '').trim().toUpperCase();
+    if (!targetCode) return 0;
+
+    const matchedKeys = new Set<string>();
+    (applicants || []).forEach((a: any) => {
+      const codes = Array.from(
+        new Set([
+          ...(typeof getScreeningVacancyCodes === 'function' ? getScreeningVacancyCodes(a) : []),
+          ...String(a?.vacancy_code || '')
+            .split(/[,;|]+/)
+            .map((s: string) => s.trim().toUpperCase())
+            .filter(Boolean),
+        ])
+      );
+      if (codes.includes(targetCode)) {
+        const uniqueKey = String(a?.id || a?.nik || a?.email || a?.full_name || '').trim().toLowerCase();
+        if (uniqueKey) matchedKeys.add(uniqueKey);
+      }
+    });
+
+    return matchedKeys.size;
+  };
+  // QUOTA_APPLICANTS_END
+
   return (
     <div className="space-y-6">
       {msg && (
@@ -592,7 +618,12 @@ export default function VacancyScreeningModule() {
                   <td className="py-2 px-3 font-mono">{v.code}</td>
                   <td className="py-2 px-3 font-semibold">{v.title}</td>
                   <td className="py-2 px-3">{v.branches?.name}</td>
-                  <td className="py-2 px-3">{v.quota}</td>
+                  <td className="py-2.5 px-3">
+                    <div className="font-semibold text-slate-900">{v.quota}</div>
+                    <span data-quota-applicants="1" className="text-[11px] font-medium text-emerald-700">
+                      {getVacancyApplicantCount((v as any)?.code)} Pelamar Masuk
+                    </span>
+                  </td>
                 <td className="py-2 px-3">
                     <span
                       className={`px-2 py-0.5 rounded font-semibold ${
