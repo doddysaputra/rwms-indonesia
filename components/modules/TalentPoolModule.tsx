@@ -126,6 +126,16 @@ export default function TalentPoolModule({
   }, [loadData]);
 
   const filteredCandidates = candidates.filter((c) => {
+    // VACANCY_SEARCH_FILTER_START
+    const _qVac = String(searchQuery || '').toLowerCase().trim();
+    if (_qVac) {
+      const _vCodes = [
+        ...(vacancyMapByCand[String(c.id)] || []),
+        ...String((c as any)?.vacancy_code || '').split(/[,;|]+/).map((s: string) => s.trim()),
+      ];
+      if (_vCodes.some((vCode) => vCode.toLowerCase().includes(_qVac))) return true;
+    }
+    // VACANCY_SEARCH_FILTER_END
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -152,7 +162,7 @@ export default function TalentPoolModule({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari NIP / Nama / NIK / Kota..."
+              placeholder="Cari NIP / Nama / NIK / Kota / Kode Lowongan..."
               className="w-64 rounded-lg border border-stone-300 py-2 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
             />
           </div>
