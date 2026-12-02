@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { Plus, UserPlus, CheckCircle2, XCircle, Search } from 'lucide-react';
+import { Plus, UserPlus, CheckCircle2, XCircle, Search, FileSpreadsheet } from 'lucide-react';
 import type { Applicant, Branch, JobVacancy, Position } from '@/types/database.types';
 
 export default function VacancyScreeningModule() {
@@ -340,6 +340,81 @@ export default function VacancyScreeningModule() {
   });
   // SCREENING_SEARCH_FILTER_END
 
+  // SCREENING_EXPORT_CSV_START
+  const handleExportScreeningCsv = () => {
+    const rowsToExport = filteredApplicants || [];
+    if (rowsToExport.length === 0) {
+      window.alert('Tidak ada data pelamar pada tabel Screening yang ditampilkan untuk diekspor.');
+      return;
+    }
+
+    const escapeCsvCell = (val: any, forceText = false) => {
+      const str = String(val ?? '-').replace(/\r?\n/g, ' ').trim() || '-';
+      if (forceText && str !== '-') {
+        return `="${str.replace(/"/g, '""')}"`;
+      }
+      if (/[",;]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const headers = [
+      'No',
+      'Nama Lengkap',
+      'NIK KTP',
+      'Posisi / Jabatan',
+      'Cabang / Penempatan',
+      'Kontak / No. HP',
+      'Email',
+      'Kode Lowongan',
+      'Status Screening',
+    ];
+
+    const csvLines = [headers.join(',')];
+    rowsToExport.forEach((a: any, idx: number) => {
+      const vCodes = Array.from(
+        new Set([
+          ...(typeof getScreeningVacancyCodes === 'function' ? getScreeningVacancyCodes(a) : []),
+          ...String(a?.vacancy_code || '')
+            .split(/[,;|]+/)
+            .map((s: string) => s.trim().toUpperCase())
+            .filter(Boolean),
+        ])
+      ).join(', ') || '-';
+
+      const rowCells = [
+        String(idx + 1),
+        escapeCsvCell(a?.full_name),
+        escapeCsvCell(a?.nik, true),
+        escapeCsvCell(a?.positions?.title),
+        escapeCsvCell(a?.branches?.name),
+        escapeCsvCell(a?.phone, true),
+        escapeCsvCell(a?.email),
+        escapeCsvCell(vCodes),
+        escapeCsvCell(a?.screening_status),
+      ];
+      csvLines.push(rowCells.join(','));
+    });
+
+    const bom = '\uFEFF';
+    const blob = new Blob([bom + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const activeStatus =
+      typeof screeningStatusFilter !== 'undefined' && screeningStatusFilter !== 'ALL'
+        ? screeningStatusFilter
+        : 'Semua';
+    const todayStr = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.setAttribute('download', `Screening_Pelamar_PT_BII_${activeStatus}_${todayStr}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+  // SCREENING_EXPORT_CSV_END
+
   return (
     <div className="space-y-6">
       {msg && (
@@ -459,6 +534,15 @@ export default function VacancyScreeningModule() {
               Screening Pelamar &amp; Hasil Samapta ({filteredApplicants.length}{(screeningSearch.trim() || screeningStatusFilter !== 'ALL') ? ` dari ${applicants.length}` : ''})
             </h3>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-btn="screening-export-csv"
+                onClick={handleExportScreeningCsv}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Export CSV / Excel
+              </button>
               <select
                 value={screeningStatusFilter}
                 onChange={(e) => setScreeningStatusFilter(e.target.value)}
