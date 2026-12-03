@@ -12,6 +12,7 @@ import {
   FileSignature,
   Layers,
   Link2,
+  Mail,
   Plus,
   Printer,
   Search,
@@ -26,6 +27,7 @@ interface CandidateOption {
   nik?: string | null;
   ktp_number?: string | null;
   domicile_city?: string | null;
+    email?: string | null;
   branch_id?: string | null;
 }
 
@@ -139,6 +141,7 @@ interface PkwtRecord {
   ktp_number?: string | null;
     domicile_address_detail?: string | null;
     domicile_city?: string | null;
+    email?: string | null;
   } | null;
   client_users?: {
     id: string;
@@ -207,6 +210,7 @@ export default function PlacementPkwtModule({
   const [loading, setLoading] = useState(true);
   const [savingPlacement, setSavingPlacement] = useState(false);
   const [savingPkwt, setSavingPkwt] = useState(false);
+  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -298,7 +302,7 @@ export default function PlacementPkwtModule({
           supabase
             .from('pkwt_contracts')
             .select(
-              '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name)), branches(id, name, provinces(name)), job_orders(id, job_order_code, position_title)'
+              '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city, email), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name)), branches(id, name, provinces(name)), job_orders(id, job_order_code, position_title)'
             )
             .order('created_at', { ascending: false }),
         ]);
@@ -335,7 +339,7 @@ export default function PlacementPkwtModule({
         const fbPkwt = await supabase
           .from('pkwt_contracts')
           .select(
-            '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
+            '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city, email), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
           )
           .order('created_at', { ascending: false });
         if (fbPkwt.data)
@@ -536,6 +540,74 @@ export default function PlacementPkwtModule({
       await loadData();
     } finally {
       setSavingPkwt(false);
+    }
+  };
+
+  const handleSendSuratTugasEmail = async (row: PkwtRecord) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const defaultEmail = (row.candidates?.email || 'doddy77saputra@gmail.com').trim();
+    let targetEmail = defaultEmail;
+    if (typeof window !== 'undefined') {
+      const prompted = window.prompt(
+        `Konfirmasi alamat email tujuan Surat Tugas untuk ${row.candidates?.full_name || 'Tenaga Kerja'} (Mode Sandbox Resend hanya menerima doddy77saputra@gmail.com sebelum domain diverifikasi):`,
+        defaultEmail
+      );
+      if (!prompted || !prompted.trim()) return;
+      targetEmail = prompted.trim();
+
+      if (row.candidate_id && targetEmail !== (row.candidates?.email || '').trim()) {
+        await supabase
+          .from('candidates')
+          .update({ email: targetEmail })
+          .eq('id', row.candidate_id);
+      }
+    }
+
+    setSendingEmailId(row.id);
+    try {
+      const clientLabel = row.client_users?.user_name
+        ? `${row.client_users.user_code} - ${row.client_users.user_name}`
+        : 'Kebutuhan Stok Internal Cabang';
+      const siteLabel = row.client_sites?.site_name
+        ? `${row.client_sites.site_name} (${row.client_sites.branches?.name || row.branches?.name || '-'})`
+        : `${row.branches?.name || '-'}${row.position_title ? ` - ${row.position_title}` : ''}`;
+
+      const response = await fetch('/api/send-surat-tugas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          toEmail: targetEmail,
+          fullName: row.candidates?.full_name || '-',
+          nip: row.candidates?.nip || '-',
+          pkwtNumber: row.pkwt_number,
+          suratTugasNumber: row.surat_tugas_number || '-',
+          clientName: clientLabel,
+          siteName: siteLabel,
+          startDate: formatTanggalIndonesia(row.start_date),
+          endDate: row.end_date ? formatTanggalIndonesia(row.end_date) : 'Selesai',
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok || !result.sent) {
+        setErrorMsg(result.message || 'Gagal mengirim email Surat Tugas.');
+        return;
+      }
+
+      if (result.provider === 'queued' && result.mailtoUrl && typeof window !== 'undefined') {
+        window.open(result.mailtoUrl, '_blank');
+      }
+
+      setSuccessMsg(result.message || `Surat Tugas terkirim ke ${targetEmail}.`);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat mengirim email.'
+      );
+    } finally {
+      setSendingEmailId(null);
     }
   };
 
@@ -993,14 +1065,25 @@ export default function PlacementPkwtModule({
                       {formatTanggalIndonesia(row.end_date)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewDoc(row)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#523629]"
-                      >
-                        <Printer className="h-3.5 w-3.5 text-[#E2A97E]" />
-                        <span>Pratinjau Cetak</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSendSuratTugasEmail(row)}
+                          disabled={sendingEmailId === row.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#B87A68] bg-amber-50/70 px-2.5 py-1.5 text-xs font-semibold text-[#3B261D] transition hover:bg-[#B87A68] hover:text-white disabled:opacity-50"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          <span>{sendingEmailId === row.id ? 'Mengirim...' : 'Kirim Email'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDoc(row)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#523629]"
+                        >
+                          <Printer className="h-3.5 w-3.5 text-[#E2A97E]" />
+                          <span>Pratinjau Cetak</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { AlertTriangle, CheckCircle2, Users, ClipboardList, Briefcase, FileSignature } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Users, ClipboardList, FileSignature } from 'lucide-react';
 
 export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) => void }) {
   const supabase = createClient();
@@ -21,30 +21,68 @@ export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) 
     async function fetchSummary() {
       setLoading(true);
       const [appRes, candRes, joRes, pkwtRes, branchRes] = await Promise.all([
-        supabase.from('applicants').select('id', { count: 'exact', head: true }).in('screening_status', ['SUBMITTED', 'DOCUMENT_VERIFIED', 'SAMAPTA_SCHEDULED']),
-        supabase.from('candidates').select('id, branch_id, readiness_status'),
-        supabase.from('job_orders').select('id', { count: 'exact', head: true }).in('status', ['OPEN', 'PARTIAL_RESERVED']),
-        supabase.from('pkwt_contracts').select('id', { count: 'exact', head: true }).eq('status', 'ACTIVE'),
-        supabase.from('branches').select('id, code, name, min_pool_quota, ideal_pool_quota').eq('is_active', true),
+        supabase
+          .from('applicants')
+          .select('id, screening_status'),
+        supabase
+          .from('candidates')
+          .select('id, branch_id, status, readiness_status'),
+        supabase
+          .from('job_orders')
+          .select('id, status'),
+        supabase
+          .from('pkwt_contracts')
+          .select('id, status'),
+        supabase
+          .from('branches')
+          .select('id, code, name, min_pool_quota, ideal_pool_quota')
+          .eq('is_active', true)
+          .order('name', { ascending: true }),
       ]);
 
-      const cands = candRes.data ?? [];
+      const pendingApps = (appRes.data ?? []).filter((a: any) =>
+        ['SUBMITTED', 'DOCUMENT_VERIFIED', 'SAMAPTA_SCHEDULED', 'PENDING'].includes(
+          String(a.screening_status || 'SUBMITTED').toUpperCase()
+        )
+      ).length;
+
+      const cands = (candRes.data ?? []).map((c: any) => ({
+        ...c,
+        normalizedReadiness: String(c.readiness_status || 'READY').toUpperCase(),
+      }));
+
+      const activeJos = (joRes.data ?? []).filter((j: any) =>
+        ['OPEN', 'IN_PROGRESS', 'PARTIAL_RESERVED'].includes(
+          String(j.status || 'OPEN').toUpperCase()
+        )
+      ).length;
+
+      const validPkwt = (pkwtRes.data ?? []).filter(
+        (p: any) => !['TERMINATED', 'CANCELLED', 'EXPIRED'].includes(String(p.status || 'ACTIVE').toUpperCase())
+      ).length;
+
       setStats({
-        applicantsPending: appRes.count ?? 0,
-        candidatesReady: cands.filter((c) => c.readiness_status === 'READY').length,
-        candidatesReserved: cands.filter((c) => c.readiness_status === 'RESERVED').length,
-        candidatesDeployed: cands.filter((c) => c.readiness_status === 'DEPLOYED').length,
-        openJobOrders: joRes.count ?? 0,
-        activePkwt: pkwtRes.count ?? 0,
+        applicantsPending: pendingApps,
+        candidatesReady: cands.filter((c: any) => c.normalizedReadiness === 'READY').length,
+        candidatesReserved: cands.filter((c: any) => c.normalizedReadiness === 'RESERVED').length,
+        candidatesDeployed: cands.filter((c: any) => c.normalizedReadiness === 'DEPLOYED').length,
+        openJobOrders: activeJos,
+        activePkwt: validPkwt,
       });
 
-      const healthList = (branchRes.data ?? []).map((b) => {
-        const readyCount = cands.filter((c) => c.branch_id === b.id && c.readiness_status === 'READY').length;
+      const healthList = (branchRes.data ?? []).map((b: any) => {
+        const minQ = Number(b.min_pool_quota ?? 10);
+        const idealQ = Number(b.ideal_pool_quota ?? 15);
+        const readyCount = cands.filter(
+          (c: any) => c.branch_id === b.id && c.normalizedReadiness === 'READY'
+        ).length;
         return {
           ...b,
+          min_pool_quota: minQ,
+          ideal_pool_quota: idealQ,
           readyCount,
-          isBelowMin: readyCount < b.min_pool_quota,
-          isIdeal: readyCount >= b.ideal_pool_quota,
+          isBelowMin: readyCount < minQ,
+          isIdeal: readyCount >= idealQ,
         };
       });
       setBranchHealth(healthList);
@@ -52,66 +90,85 @@ export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) 
     }
 
     fetchSummary();
-  }, []);
+  }, [supabase]);
 
   if (loading) {
-    return <div className="bg-white p-8 rounded-xl border border-slate-200 text-sm text-slate-500">Memuat ringkasan operasional dari PostgreSQL Supabase...</div>;
+    return (
+      <div className="rounded-xl border border-stone-200 bg-white p-8 text-sm text-stone-500">
+        Memuat ringkasan operasional dari PostgreSQL Supabase...
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div onClick={() => onNavigate('screening')} className="cursor-pointer bg-white p-5 rounded-xl border border-slate-200 hover:border-emerald-400 transition">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div
+          onClick={() => onNavigate('screening')}
+          className="cursor-pointer rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-[#B87A68]"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500">
             <span>Pelamar Tahap Screening</span>
-            <Users className="w-4 h-4 text-amber-600" />
+            <Users className="h-4 w-4 text-amber-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-2">{stats.applicantsPending}</div>
-          <div className="text-xs text-slate-500 mt-1">Menunggu verifikasi &amp; Samapta</div>
+          <div className="mt-2 text-2xl font-bold text-[#3B261D]">{stats.applicantsPending}</div>
+          <div className="mt-1 text-xs text-stone-500">Menunggu verifikasi &amp; Samapta</div>
         </div>
 
-        <div onClick={() => onNavigate('talent_pool')} className="cursor-pointer bg-white p-5 rounded-xl border border-slate-200 hover:border-emerald-400 transition">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+        <div
+          onClick={() => onNavigate('talent-pool')}
+          className="cursor-pointer rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-[#B87A68]"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500">
             <span>Talent Pool READY</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-bold text-emerald-700 mt-2">{stats.candidatesReady}</div>
-          <div className="text-xs text-slate-500 mt-1">Siap ditempatkan ({stats.candidatesReserved} reserved)</div>
+          <div className="mt-2 text-2xl font-bold text-emerald-700">{stats.candidatesReady}</div>
+          <div className="mt-1 text-xs text-stone-500">
+            Siap ditempatkan ({stats.candidatesReserved} reserved)
+          </div>
         </div>
 
-        <div onClick={() => onNavigate('job_orders')} className="cursor-pointer bg-white p-5 rounded-xl border border-slate-200 hover:border-emerald-400 transition">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+        <div
+          onClick={() => onNavigate('job-orders')}
+          className="cursor-pointer rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-[#B87A68]"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500">
             <span>Job Order Aktif</span>
-            <ClipboardList className="w-4 h-4 text-blue-600" />
+            <ClipboardList className="h-4 w-4 text-blue-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-2">{stats.openJobOrders}</div>
-          <div className="text-xs text-slate-500 mt-1">Permintaan klien berjalan</div>
+          <div className="mt-2 text-2xl font-bold text-[#3B261D]">{stats.openJobOrders}</div>
+          <div className="mt-1 text-xs text-stone-500">Permintaan klien &amp; stok berjalan</div>
         </div>
 
-        <div onClick={() => onNavigate('placement_pkwt')} className="cursor-pointer bg-white p-5 rounded-xl border border-slate-200 hover:border-emerald-400 transition">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+        <div
+          onClick={() => onNavigate('placement-pkwt')}
+          className="cursor-pointer rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-[#B87A68]"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500">
             <span>Personel Aktif &amp; PKWT</span>
-            <FileSignature className="w-4 h-4 text-indigo-600" />
+            <FileSignature className="h-4 w-4 text-[#B87A68]" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-2">{stats.candidatesDeployed}</div>
-          <div className="text-xs text-slate-500 mt-1">{stats.activePkwt} kontrak PKWT aktif</div>
+          <div className="mt-2 text-2xl font-bold text-[#3B261D]">{stats.candidatesDeployed}</div>
+          <div className="mt-1 text-xs text-stone-500">{stats.activePkwt} kontrak PKWT aktif</div>
         </div>
       </div>
 
       {/* Monitoring Kesiapan Kuota Cabang (Min 10 / Ideal 15) */}
-      <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+      <div className="space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-col justify-between gap-2 border-b border-stone-100 pb-3 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-bold text-[#3B261D]">
               Status Kesiapan Talent Pool per Cabang (Standar Min. 10 / Ideal 15 Kandidat)
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-stone-500">
               Cabang dengan stok kandidat READY di bawah 10 otomatis ditandai untuk prioritas rekrutmen.
             </p>
           </div>
           <button
-            onClick={() => onNavigate('talent_pool')}
-            className="text-xs font-semibold text-emerald-700 hover:underline"
+            type="button"
+            onClick={() => onNavigate('talent-pool')}
+            className="text-xs font-semibold text-[#B87A68] hover:underline"
           >
             Lihat Detail Talent Pool &rarr;
           </button>
@@ -119,35 +176,35 @@ export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) 
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 border-b">
+            <thead className="border-b bg-[#3B261D] text-stone-100">
               <tr>
-                <th className="py-2.5 px-3">Kode</th>
-                <th className="py-2.5 px-3">Cabang / Regional</th>
-                <th className="py-2.5 px-3">Stok READY</th>
-                <th className="py-2.5 px-3">Target Min / Ideal</th>
-                <th className="py-2.5 px-3">Status Kesiapan</th>
+                <th className="px-3 py-2.5">Kode</th>
+                <th className="px-3 py-2.5">Cabang / Regional</th>
+                <th className="px-3 py-2.5">Stok READY</th>
+                <th className="px-3 py-2.5">Target Min / Ideal</th>
+                <th className="px-3 py-2.5">Status Kesiapan</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-stone-100">
               {branchHealth.map((b) => (
-                <tr key={b.id}>
-                  <td className="py-2.5 px-3 font-mono font-semibold">{b.code}</td>
-                  <td className="py-2.5 px-3 font-medium text-slate-900">{b.name}</td>
-                  <td className="py-2.5 px-3 font-bold text-sm">{b.readyCount}</td>
-                  <td className="py-2.5 px-3 text-slate-500">
+                <tr key={b.id} className="hover:bg-stone-50">
+                  <td className="px-3 py-2.5 font-mono font-semibold text-[#3B261D]">{b.code}</td>
+                  <td className="px-3 py-2.5 font-medium text-stone-900">{b.name}</td>
+                  <td className="px-3 py-2.5 text-sm font-bold text-stone-900">{b.readyCount}</td>
+                  <td className="px-3 py-2.5 text-stone-500">
                     {b.min_pool_quota} / {b.ideal_pool_quota}
                   </td>
-                  <td className="py-2.5 px-3">
+                  <td className="px-3 py-2.5">
                     {b.isBelowMin ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-50 text-red-700 font-semibold">
-                        <AlertTriangle className="w-3.5 h-3.5" /> Kurang Stok (&lt;{b.min_pool_quota})
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 font-semibold text-red-700">
+                        <AlertTriangle className="h-3.5 w-3.5" /> Kurang Stok (&lt;{b.min_pool_quota})
                       </span>
                     ) : b.isIdeal ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Ideal (&ge;{b.ideal_pool_quota})
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Ideal (&ge;{b.ideal_pool_quota})
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-semibold">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
                         Aman (Min. Terpenuhi)
                       </span>
                     )}
