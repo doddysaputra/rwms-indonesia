@@ -202,11 +202,21 @@ export default function HomeLandingClient() {
       }
 
       try {
-        const { data, error } = await supabase
-          .from('vacancies')
-          .select('id, vacancy_code, title, quota, status, branches(name, city)')
+        let { data, error } = await supabase
+          .from('job_vacancies')
+          .select('id, code, vacancy_code, title, quota, status, site_name, branches(name, city), client_sites(site_name)')
           .eq('status', 'OPEN')
           .order('created_at', { ascending: false });
+
+        if (error || !data || data.length === 0) {
+          const fallbackRes = await supabase
+            .from('vacancies')
+            .select('id, vacancy_code, title, quota, status, branches(name, city)')
+            .eq('status', 'OPEN')
+            .order('created_at', { ascending: false });
+          data = fallbackRes.data as any;
+          error = fallbackRes.error;
+        }
 
         if (!mounted || error || !data || data.length === 0) return;
 
@@ -231,7 +241,7 @@ export default function HomeLandingClient() {
               code: String(row.vacancy_code || `VAC-2026-${7680 + idx}`),
               title: titleStr,
               location:
-                branch?.city || branch?.name || 'Penempatan Nasional',
+                ((row.client_sites as { site_name?: string } | null)?.site_name || (row.site_name as string) || branch?.city || branch?.name || 'Penempatan Nasional'),
               quota: quotaNum,
               maxQuota: Math.max(quotaNum + 2, 10),
               category: isSecurity

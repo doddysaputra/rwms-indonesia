@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import {
   AlertCircle,
+  ArrowUpRight,
+  Briefcase,
   Building2,
   CheckCircle2,
   Edit3,
@@ -30,7 +32,18 @@ interface ClientUserRecord {
   id: string;
   user_code: string;
   user_name: string;
+  province_id?: string | null;
+  branch_id?: string | null;
   created_at: string;
+  provinces?: {
+    id: string;
+    name: string;
+  } | null;
+  branches?: {
+    id: string;
+    code?: string | null;
+    name: string;
+  } | null;
 }
 
 interface ClientSiteRecord {
@@ -70,14 +83,19 @@ export default function ClientUserModule({
   const [sites, setSites] = useState<ClientSiteRecord[]>([]);
   const [provinces, setProvinces] = useState<ProvinceItem[]>([]);
   const [branches, setBranches] = useState<BranchItem[]>([]);
+  const [jobOrders, setJobOrders] = useState<any[]>([]);
+  const [vacancies, setVacancies] = useState<any[]>([]);
 
-  // CRUD User
+  // Master Data User (Nama User manual + Dropdown Area User dari Area & Cabang -> Auto Kode User)
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editingUserCode, setEditingUserCode] = useState<string>('');
   const [userNameInput, setUserNameInput] = useState('');
+  const [userProvinceId, setUserProvinceId] = useState('');
+  const [userBranchId, setUserBranchId] = useState('');
 
-  // CRUD Site User
+  // CRUD Site User (Juga terisi otomatis saat input Site manual di Job Order / Lowongan Kerja)
   const [editingSiteId, setEditingSiteId] = useState<string | null>(null);
-  const [selectedUserId, setSelectedUserId] = useState(focusedUserId || '');
+  const [selectedUserId, setSelectedUserId] = useState('');
   const [selectedProvinceId, setSelectedProvinceId] = useState('');
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [siteNameInput, setSiteNameInput] = useState('');
@@ -94,10 +112,10 @@ export default function ClientUserModule({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [userRes, siteRes, provRes, brRes] = await Promise.all([
+      const [userRes, siteRes, provRes, brRes, joRes, vacRes] = await Promise.all([
         supabase
           .from('client_users')
-          .select('*')
+          .select('*, provinces(id, name), branches(id, code, name)')
           .order('user_code', { ascending: true }),
         supabase
           .from('client_sites')
@@ -113,12 +131,33 @@ export default function ClientUserModule({
           .from('branches')
           .select('id, code, name, province_id')
           .order('name', { ascending: true }),
+        supabase
+          .from('job_orders')
+          .select('id, client_user_id, client_site_id, quota_needed, fulfilled_count, status'),
+        supabase
+          .from('job_vacancies')
+          .select('id, client_user_id, client_site_id, quota, status'),
       ]);
 
-      if (userRes.error) setErrorMsg(userRes.error.message);
-      else {
-        setUsers((userRes.data || []) as ClientUserRecord[]);
-        if (focusedUserId) setSelectedUserId(focusedUserId);
+      if (userRes.error) {
+        // Fallback jika relasi FK ke provinces/branches belum ter-cache PostgREST
+        const fallbackUserRes = await supabase
+          .from('client_users')
+          .select('*')
+          .order('user_code', { ascending: true });
+        if (fallbackUserRes.error) setErrorMsg(fallbackUserRes.error.message);
+        else setUsers((fallbackUserRes.data || []) as ClientUserRecord[]);
+      } else {
+        const uList = (userRes.data || []) as unknown as ClientUserRecord[];
+        setUsers(uList);
+        if (focusedUserId) {
+          const matchedUser = uList.find((u) => u.id === focusedUserId);
+          if (matchedUser) {
+            setSelectedUserId(matchedUser.id);
+            if (matchedUser.province_id) setSelectedProvinceId(matchedUser.province_id);
+            if (matchedUser.branch_id) setSelectedBranchId(matchedUser.branch_id);
+          }
+        }
       }
 
       if (!siteRes.error && siteRes.data) {
@@ -130,6 +169,12 @@ export default function ClientUserModule({
       if (!brRes.error && brRes.data) {
         setBranches(brRes.data as BranchItem[]);
       }
+      if (!joRes.error && joRes.data) {
+        setJobOrders(joRes.data);
+      }
+      if (!vacRes.error && vacRes.data) {
+        setVacancies(vacRes.data);
+      }
     } finally {
       setLoading(false);
     }
@@ -138,6 +183,19 @@ export default function ClientUserModule({
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Preview kode unik berikutnya secara otomatis
+  const computeNextUserCode = () => {
+    let maxNum = 0;
+    users.forEach((u) => {
+      const digits = String(u.user_code || '').replace(/\D/g, '');
+      const parsed = parseInt(digits, 10);
+      if (!Number.isNaN(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    });
+    return `USR-${String(maxNum + 1).padStart(3, '0')}`;
+  };
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,26 +206,60 @@ export default function ClientUserModule({
       setErrorMsg('Nama User wajib diisi.');
       return;
     }
+    if (!userProvinceId) {
+      setErrorMsg('Area User (Provinsi) wajib dipilih dari modul Area & Cabang.');
+      return;
+    }
 
     setSavingUser(true);
     try {
       if (editingUserId) {
         const { error } = await supabase
           .from('client_users')
-          .update({ user_name: userNameInput.trim() })
+          .update({
+            user_name: userNameInput.trim(),
+            province_id: userProvinceId,
+            branch_id: userBranchId || null,
+          })
           .eq('id', editingUserId);
 
         if (error) {
           setErrorMsg(error.message);
           return;
         }
+
+        // Sinkronisasi dua arah: perbarui Area pada Job Order & Lowongan yang belum memiliki provinsi
+        await Promise.all([
+          supabase
+            .from('job_orders')
+            .update({ province_id: userProvinceId })
+            .eq('client_user_id', editingUserId)
+            .is('province_id', null),
+          supabase
+            .from('job_vacancies')
+            .update({ province_id: userProvinceId })
+            .eq('client_user_id', editingUserId)
+            .is('province_id', null),
+        ]);
+
         setEditingUserId(null);
+        setEditingUserCode('');
         setUserNameInput('');
-        setSuccessMsg('Nama User berhasil diperbarui di seluruh tabel terintegrasi.');
+        setUserProvinceId('');
+        setUserBranchId('');
+        setSuccessMsg(
+          'Master Data User berhasil diperbarui dan tersinkron otomatis ke Site, Job Order & Daftar Lowongan Kerja.'
+        );
       } else {
+        const autoCode = computeNextUserCode();
         const { data, error } = await supabase
           .from('client_users')
-          .insert({ user_name: userNameInput.trim() })
+          .insert({
+            user_code: autoCode,
+            user_name: userNameInput.trim(),
+            province_id: userProvinceId,
+            branch_id: userBranchId || null,
+          })
           .select('*')
           .single();
 
@@ -178,9 +270,13 @@ export default function ClientUserModule({
 
         const created = data as ClientUserRecord;
         setUserNameInput('');
+        setUserProvinceId('');
+        setUserBranchId('');
         setSelectedUserId(created.id);
+        setSelectedProvinceId(created.province_id || userProvinceId);
+        setSelectedBranchId(created.branch_id || userBranchId);
         setSuccessMsg(
-          `User ${created.user_name} tersimpan dengan Kode Unik ${created.user_code}.`
+          `User ${created.user_name} tersimpan dengan Kode Unik ${created.user_code}. Sekarang dapat langsung digunakan untuk membuat Job Order & Lowongan Kerja.`
         );
       }
 
@@ -191,6 +287,7 @@ export default function ClientUserModule({
   };
 
   const handleDeleteUser = async (userId: string) => {
+    if (!window.confirm('Hapus User ini beserta keterkaitan site-nya?')) return;
     setErrorMsg(null);
     const { error } = await supabase
       .from('client_users')
@@ -202,8 +299,19 @@ export default function ClientUserModule({
       return;
     }
     if (selectedUserId === userId) setSelectedUserId('');
-    setSuccessMsg('User dan site terkait berhasil dihapus.');
+    setSuccessMsg('User berhasil dihapus.');
     loadData();
+  };
+
+  const handleSelectUserForSite = (uid: string) => {
+    setSelectedUserId(uid);
+    const found = users.find((u) => u.id === uid);
+    if (found?.province_id) {
+      setSelectedProvinceId(found.province_id);
+    }
+    if (found?.branch_id) {
+      setSelectedBranchId(found.branch_id);
+    }
   };
 
   const handleSaveSite = async (e: React.FormEvent) => {
@@ -246,7 +354,7 @@ export default function ClientUserModule({
           return;
         }
         setSiteNameInput('');
-        setSuccessMsg('Site User berhasil ditambahkan.');
+        setSuccessMsg('Site User berhasil ditambahkan dan siap dipilih di Job Order & Lowongan.');
       }
 
       loadData();
@@ -278,14 +386,40 @@ export default function ClientUserModule({
     loadData();
   };
 
+  const getUserMetrics = (u: ClientUserRecord) => {
+    const userSites = sites.filter((s) => s.client_user_id === u.id);
+    const userJos = jobOrders.filter((jo) => jo.client_user_id === u.id);
+    const activeJos = userJos.filter((jo) => jo.status !== 'CLOSED');
+    const openVacancies = vacancies.filter(
+      (v) => v.client_user_id === u.id && v.status === 'OPEN'
+    );
+    const totalQuota = userJos.reduce((sum, jo) => sum + Number(jo.quota_needed || 0), 0);
+    const totalReserved = userJos.reduce((sum, jo) => sum + Number(jo.fulfilled_count || 0), 0);
+    const resolvedProvinceName =
+      u.provinces?.name ||
+      provinces.find((p) => p.id === u.province_id)?.name ||
+      userSites[0]?.provinces?.name ||
+      '-';
+
+    return {
+      siteCount: userSites.length,
+      activeJoCount: activeJos.length,
+      openVacancyCount: openVacancies.length,
+      totalQuota,
+      totalReserved,
+      resolvedProvinceName,
+    };
+  };
+
+  const filteredUserBranches = userProvinceId
+    ? branches.filter((b) => b.province_id === userProvinceId)
+    : branches;
+
   const filteredBranches = selectedProvinceId
     ? branches.filter((b) => b.province_id === selectedProvinceId)
     : branches;
 
   const filteredSites = sites.filter((s) => {
-    if (selectedUserId && !searchQuery && s.client_user_id !== selectedUserId) {
-      // Tetap tampilkan semua jika filter tidak dikunci, atau sorot yang dipilih
-    }
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -301,48 +435,102 @@ export default function ClientUserModule({
     <div className="space-y-6">
       {errorMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <AlertCircle className="h-4 w-4 shrink-0 text-red-600"/>
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {successMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600"/>
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>{successMsg}</span>
         </div>
       )}
 
+      {/* Master Data User (Sumber Utama Pembuatan Job Order & Lowongan Kerja) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Form & CRUD Kode Unik User Terdaftar */}
         <form
           onSubmit={handleSaveUser}
-          className="space-y-4 rounded-3xl border border-[#B87A68]/20 bg-white/95 p-5 shadow-sm lg:col-span-5"
+          className="space-y-4 rounded-3xl border border-[#B87A68]/20 bg-white/95 p-5 shadow-sm lg:col-span-6"
         >
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <div className="flex items-center gap-2">
-              <Building2 className="h-5 w-5 text-[#B87A68]"/>
-              <h2 className="text-base font-extrabold text-[#3B261D]">
-                {editingUserId ? 'Edit User (Klien)' : 'Registrasi User (Klien)'}
-              </h2>
+              <Building2 className="h-5 w-5 text-[#B87A68]" />
+              <div>
+                <h2 className="text-base font-extrabold text-[#3B261D]">
+                  {editingUserId
+                    ? 'Edit Master Data User'
+                    : 'Master Data User (Sumber Utama Lowongan)'}
+                </h2>
+                <p className="text-[11px] text-stone-500">
+                  Input Nama User &amp; pilih Area User — Kode User ter-generate otomatis.
+                </p>
+              </div>
             </div>
-            <span className="rounded-lg bg-[#3B261D] px-2.5 py-1 font-mono text-xs font-bold text-[#E2A97E]">
-              USR-XXX
+            <span
+              className="rounded-lg bg-[#3B261D] px-2.5 py-1 font-mono text-xs font-bold text-[#E2A97E]"
+              title="Kode Unik User Otomatis"
+            >
+              {editingUserId ? editingUserCode : computeNextUserCode()}
             </span>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-bold text-stone-700">
-              Nama User (Perusahaan Klien) *
-            </label>
-            <input
-              type="text"
-              required
-              value={userNameInput}
-              onChange={(e) => setUserNameInput(e.target.value)}
-              placeholder="Contoh: PT Bank Mandiri (Persero) Tbk"
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900"
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-bold text-stone-700">
+                Nama User (Perusahaan / Instansi Klien) *
+              </label>
+              <input
+                type="text"
+                required
+                value={userNameInput}
+                onChange={(e) => setUserNameInput(e.target.value)}
+                placeholder="Contoh: PT Bank Mandiri (Persero) Tbk"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-stone-700">
+                Area User (Integrasi Area &amp; Cabang) *
+              </label>
+              <select
+                required
+                value={userProvinceId}
+                onChange={(e) => {
+                  setUserProvinceId(e.target.value);
+                  setUserBranchId('');
+                }}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+              >
+                <option value="">-- Pilih Area (Provinsi) --</option>
+                {provinces.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-stone-700">
+                Cabang Operasional Utama (Opsional)
+              </label>
+              <select
+                value={userBranchId}
+                onChange={(e) => setUserBranchId(e.target.value)}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+              >
+                <option value="">-- Semua / Pilih Cabang --</option>
+                {(filteredUserBranches.length > 0 ? filteredUserBranches : branches).map(
+                  (b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code ? `${b.code} - ${b.name}` : b.name}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2">
@@ -351,7 +539,10 @@ export default function ClientUserModule({
                 type="button"
                 onClick={() => {
                   setEditingUserId(null);
+                  setEditingUserCode('');
                   setUserNameInput('');
+                  setUserProvinceId('');
+                  setUserBranchId('');
                 }}
                 className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-bold text-stone-700"
               >
@@ -363,7 +554,7 @@ export default function ClientUserModule({
               disabled={savingUser}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B261D] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[#523629]"
             >
-              <Plus className="h-4 w-4 text-[#E2A97E]"/>
+              <Plus className="h-4 w-4 text-[#E2A97E]" />
               <span>
                 {editingUserId
                   ? 'Simpan Perubahan User'
@@ -372,54 +563,95 @@ export default function ClientUserModule({
             </button>
           </div>
 
+          {/* Daftar Master User Terintegrasi */}
           <div className="border-t border-stone-100 pt-3">
-            <p className="mb-2 text-xs font-extrabold text-[#3B261D]">
-              Kode Unik User Terdaftar ({users.length})
-            </p>
-            <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
-              {users.map((u) => (
-                <div
-                  key={u.id}
-                  className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs transition ${
-                    selectedUserId === u.id
-                      ? 'border-[#B87A68] bg-[#FAF0E6] font-bold text-[#3B261D]'
-                      : 'border-stone-200 bg-stone-50 text-stone-700'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedUserId(u.id)}
-                    className="flex-1 text-left"
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-xs font-extrabold text-[#3B261D]">
+                Master User Terdaftar ({users.length})
+              </p>
+              <span className="text-[11px] text-stone-500">
+                Klik User untuk kelola Site atau buat JO &amp; Lowongan
+              </span>
+            </div>
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {users.map((u) => {
+                const m = getUserMetrics(u);
+                return (
+                  <div
+                    key={u.id}
+                    className={`rounded-xl border p-2.5 text-xs transition ${
+                      selectedUserId === u.id
+                        ? 'border-[#B87A68] bg-[#FAF0E6] text-[#3B261D]'
+                        : 'border-stone-200 bg-stone-50 text-stone-700'
+                    }`}
                   >
-                    <span className="mr-2 font-mono font-extrabold text-[#3B261D]">
-                      {u.user_code}
-                    </span>
-                    <span>{u.user_name}</span>
-                  </button>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectUserForSite(u.id)}
+                        className="flex-1 text-left"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-[#3B261D] px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-[#E2A97E]">
+                            {u.user_code}
+                          </span>
+                          <span className="font-bold text-stone-900">
+                            {u.user_name}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-stone-600">
+                          <span>Area: <strong>{m.resolvedProvinceName}</strong></span>
+                          <span>•</span>
+                          <span>{m.siteCount} Site</span>
+                          <span>•</span>
+                          <span>{m.activeJoCount} JO Aktif</span>
+                          <span>•</span>
+                          <span className="font-semibold text-emerald-700">
+                            {m.openVacancyCount} Lowongan
+                          </span>
+                        </div>
+                      </button>
 
-                  <div className="ml-2 inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingUserId(u.id);
-                        setUserNameInput(u.user_name);
-                      }}
-                      className="rounded border border-stone-300 bg-white p-1 text-stone-700 hover:border-[#B87A68]"
-                      title="Edit User"
-                    >
-                      <Edit3 className="h-3 w-3"/>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteUser(u.id)}
-                      className="rounded border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
-                      title="Hapus User"
-                    >
-                      <Trash2 className="h-3 w-3"/>
-                    </button>
+                      <div className="inline-flex shrink-0 items-center gap-1">
+                        {onNavigateToModule && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToModule('job-orders', u.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                            title="Buat Job Order & Terbitkan Lowongan untuk User ini"
+                          >
+                            <Briefcase className="h-3 w-3" />
+                            <span>+ Lowongan</span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingUserId(u.id);
+                            setEditingUserCode(u.user_code);
+                            setUserNameInput(u.user_name);
+                            setUserProvinceId(u.province_id || '');
+                            setUserBranchId(u.branch_id || '');
+                          }}
+                          className="rounded border border-stone-300 bg-white p-1 text-stone-700 hover:border-[#B87A68]"
+                          title="Edit User"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteUser(u.id)}
+                          className="rounded border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
+                          title="Hapus User"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </form>
@@ -427,16 +659,21 @@ export default function ClientUserModule({
         {/* Form & CRUD Site User Terintegrasi Area & Cabang */}
         <form
           onSubmit={handleSaveSite}
-          className="space-y-4 rounded-3xl border border-[#B87A68]/20 bg-white/95 p-5 shadow-sm lg:col-span-7"
+          className="space-y-4 rounded-3xl border border-[#B87A68]/20 bg-white/95 p-5 shadow-sm lg:col-span-6"
         >
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <div className="flex items-center gap-2">
-              <MapPin className="h-5 w-5 text-[#B87A68]"/>
-              <h2 className="text-base font-extrabold text-[#3B261D]">
-                {editingSiteId
-                  ? 'Edit Site User'
-                  : 'Tambah Site User (Terintegrasi Area & Cabang)'}
-              </h2>
+              <MapPin className="h-5 w-5 text-[#B87A68]" />
+              <div>
+                <h2 className="text-base font-extrabold text-[#3B261D]">
+                  {editingSiteId
+                    ? 'Edit Site Penempatan User'
+                    : 'Daftar & Tambah Site Penempatan User'}
+                </h2>
+                <p className="text-[11px] text-stone-500">
+                  Otomatis terisi juga saat Site diinput manual pada modul Job Order &amp; Lowongan Kerja.
+                </p>
+              </div>
             </div>
 
             {editingSiteId && (
@@ -461,7 +698,7 @@ export default function ClientUserModule({
               <select
                 required
                 value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
+                onChange={(e) => handleSelectUserForSite(e.target.value)}
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
               >
                 <option value="">-- Pilih User --</option>
@@ -475,7 +712,7 @@ export default function ClientUserModule({
 
             <div>
               <label className="mb-1 block text-xs font-bold text-stone-700">
-                Area User (Provinsi) *
+                Area Site (Provinsi) *
               </label>
               <select
                 required
@@ -497,7 +734,7 @@ export default function ClientUserModule({
 
             <div>
               <label className="mb-1 block text-xs font-bold text-stone-700">
-                Cabang User *
+                Cabang Operasional *
               </label>
               <select
                 required
@@ -518,7 +755,7 @@ export default function ClientUserModule({
 
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-bold text-stone-700">
-                Nama Site User *
+                Nama Site Penempatan *
               </label>
               <input
                 type="text"
@@ -537,7 +774,7 @@ export default function ClientUserModule({
               disabled={savingSite}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#B87A68] px-5 py-2.5 text-sm font-extrabold text-white transition hover:bg-[#a66957]"
             >
-              <Plus className="h-4 w-4"/>
+              <Plus className="h-4 w-4" />
               <span>
                 {editingSiteId ? 'Simpan Perubahan Site' : 'Simpan Site User'}
               </span>
@@ -546,14 +783,14 @@ export default function ClientUserModule({
         </form>
       </div>
 
-      {/* Tabel Database User, Site, Area & Cabang Terintegrasi dengan CRUD */}
+      {/* Tabel Database User, Site, Area & Cabang Terintegrasi Dua Arah */}
       <div className="rounded-3xl border border-[#B87A68]/20 bg-white/95 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
           <h3 className="text-sm font-extrabold text-[#3B261D]">
-            Database User, Site, Area &amp; Cabang Terintegrasi
+            Database User, Site, Area &amp; Cabang Terintegrasi ({filteredSites.length} Site)
           </h3>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400"/>
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
             <input
               type="text"
               value={searchQuery}
@@ -570,9 +807,9 @@ export default function ClientUserModule({
               <tr>
                 <th className="px-4 py-3">Kode Unik User</th>
                 <th className="px-4 py-3">Nama User</th>
-                <th className="px-4 py-3">Nama Site User</th>
+                <th className="px-4 py-3">Nama Site Penempatan</th>
                 <th className="px-4 py-3">Area User (Provinsi)</th>
-                <th className="px-4 py-3">Cabang User</th>
+                <th className="px-4 py-3">Cabang Operasional</th>
                 <th className="px-4 py-3 text-right">Aksi</th>
               </tr>
             </thead>
@@ -586,7 +823,7 @@ export default function ClientUserModule({
               ) : filteredSites.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-stone-500">
-                    Belum ada data site user.
+                    Belum ada data site user. Site juga akan terisi otomatis saat Anda menerbitkan Lowongan / Job Order.
                   </td>
                 </tr>
               ) : (
@@ -626,13 +863,23 @@ export default function ClientUserModule({
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        {onNavigateToModule && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToModule('job-orders', s.client_user_id)}
+                            className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                            title="Buat Job Order & Lowongan untuk Site ini"
+                          >
+                            + JO / Lowongan
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleEditSite(s)}
                           className="rounded-lg border border-stone-300 p-1.5 text-stone-700 hover:border-[#B87A68]"
                           title="Edit Site"
                         >
-                          <Edit3 className="h-3.5 w-3.5"/>
+                          <Edit3 className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
@@ -640,7 +887,7 @@ export default function ClientUserModule({
                           className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
                           title="Hapus Site"
                         >
-                          <Trash2 className="h-3.5 w-3.5"/>
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </td>

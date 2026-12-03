@@ -26,7 +26,7 @@ export default function VacancyScreeningModule() {
   async function loadAll() {
     setLoading(true);
     const [vRes, aRes, bRes, pRes, cRes, appRes] = await Promise.all([
-      supabase.from('job_vacancies').select('*, branches(name, city), positions(title, category)').order('created_at', { ascending: false }),
+      supabase.from('job_vacancies').select('*, branches(name, city), positions(title, category), client_users(user_code, user_name), client_sites(site_name)').order('created_at', { ascending: false }),
       supabase.from('applicants').select('*, branches(name), positions(title)').order('created_at', { ascending: false }),
       supabase.from('branches').select('*').eq('is_active', true),
       supabase.from('positions').select('*').eq('is_active', true),
@@ -205,7 +205,39 @@ export default function VacancyScreeningModule() {
       if (app.email) {
         await supabase.from('candidate_applications').update({ status: 'PROMOTED' }).ilike('applicant_email', app.email);
       }
-      setMsg(`${app.full_name} resmi dipromosikan menjadi tenaga kerja AKTIF di Talent Pool (Nilai Samapta: ${score}).`);
+
+      // Sinkronisasi dua arah: jika lowongan tertaut dengan Job Order, otomatis reservasi kandidat ke JO tersebut
+      const appliedCodes = getScreeningVacancyCodes(app);
+      const linkedVac = (vacancies as any[]).find(
+        (v) => v?.job_order_id && appliedCodes.includes(String(v?.code || '').trim().toUpperCase())
+      );
+      if (linkedVac?.job_order_id) {
+        const { data: existingResv } = await supabase
+          .from('job_order_reservations')
+          .select('id')
+          .eq('job_order_id', linkedVac.job_order_id)
+          .eq('candidate_id', app.id)
+          .limit(1);
+
+        if (!existingResv || existingResv.length === 0) {
+          await supabase.from('job_order_reservations').insert({
+            job_order_id: linkedVac.job_order_id,
+            candidate_id: app.id,
+            status: 'RESERVED',
+            notes: `Auto-reservasi dari Screening Lowongan ${linkedVac.code} (Skor Samapta: ${score})`,
+          });
+          await supabase
+            .from('candidates')
+            .update({ readiness_status: 'RESERVED' })
+            .eq('id', app.id);
+        }
+      }
+
+      setMsg(
+        linkedVac?.job_order_id
+          ? `${app.full_name} resmi dipromosikan ke Talent Pool (Samapta: ${score}) & otomatis direservasi ke Job Order terkait!`
+          : `${app.full_name} resmi dipromosikan menjadi tenaga kerja AKTIF di Talent Pool (Nilai Samapta: ${score}).`
+      );
       await loadAll();
       return;
     }
@@ -709,7 +741,7 @@ export default function VacancyScreeningModule() {
                 <tr key={v.id}>
                   <td className="py-2 px-3 font-mono">{v.code}</td>
                   <td className="py-2 px-3 font-semibold">{v.title}</td>
-                  <td className="py-2 px-3">{v.branches?.name}</td>
+                  <td className="py-2 px-3"><div className="font-medium text-slate-800">{v.branches?.name}</div>{(v as any)?.client_users?.user_name && (<div className="text-[11px] text-[#B87A68] font-semibold">{(v as any).client_users.user_name} • {(v as any).client_sites?.site_name || (v as any).site_name || '-'}</div>)}</td>
                   <td className="py-2.5 px-3 min-w-[140px]">
                     {(() => {
                       const m = getVacancyQuotaMetrics((v as any)?.code, v.quota);

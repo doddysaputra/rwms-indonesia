@@ -62,7 +62,7 @@ const NAV_TABS: Array<{
   { key: 'screening', label: 'Screening Pelamar', icon: ClipboardCheck },
   { key: 'client-users', label: 'Database User', icon: Building2 },
   { key: 'area-branch', label: 'Area & Cabang', icon: Globe2 },
-  { key: 'job-orders', label: 'Job Order & Reservasi', icon: Briefcase },
+  { key: 'job-orders', label: 'Job Order, Reservasi & Lowongan', icon: Briefcase },
   { key: 'placement-pkwt', label: 'PKWT & Surat Tugas', icon: FileSignature },
   { key: 'monitoring', label: 'Monitoring Tenaga Kerja', icon: Activity },
 ];
@@ -223,7 +223,7 @@ export default function DashboardClientShell({
           />
         )}
 
-        {activeTab === 'job-orders' && <JobOrderReservationModule />}
+        {activeTab === 'job-orders' && <JobOrderReservationModule focusedUserId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />}
 
         {activeTab === 'placement-pkwt' && (
           <PlacementPkwtModule onNavigateToModule={handleNavigateToModule} />
