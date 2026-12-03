@@ -143,6 +143,19 @@ export default function DashboardClientShell({
     }, 50);
   };
 
+  useEffect(() => {
+    const onGlobalNavigate = (event: Event) => {
+      const custom = event as CustomEvent<{ tab?: string; recordId?: string }>;
+      const targetTab = custom.detail?.tab;
+      if (!targetTab) return;
+      const normalizedTab = targetTab.replace(/_/g, '-') as TabKey;
+      setFocusedRecordId(custom.detail?.recordId || null);
+      setActiveTab(normalizedTab);
+    };
+    window.addEventListener('rwms:navigate', onGlobalNavigate);
+    return () => window.removeEventListener('rwms:navigate', onGlobalNavigate);
+  }, []);
+
   const handleNavigateToModule = (tabKey: string, recordId?: string) => {
     setFocusedRecordId(recordId || null);
     setActiveTab(tabKey.replace(/_/g, '-') as TabKey);

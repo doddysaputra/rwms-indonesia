@@ -462,19 +462,28 @@ export default function SatpamKtaModule({
 
   const handleOpenCandidateProfile = (row: any) => {
     const targetCandidateId = String(
-      row?.candidate_id || row?.id || ''
+      row?.candidate_id || row?.candidateId || row?.candidates?.id || row?.id || ''
     ).trim();
-    if (!targetCandidateId) return;
+    const targetNip = String(row?.nip || row?.candidate_nip || '').trim();
+    const lookupKey = targetCandidateId || targetNip;
+    if (!lookupKey) return;
 
     if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(
-        'rwms_open_candidate_profile_id',
-        targetCandidateId
+      if (targetCandidateId) {
+        window.sessionStorage.setItem('rwms_open_candidate_profile_id', targetCandidateId);
+      }
+      if (targetNip) {
+        window.sessionStorage.setItem('rwms_open_candidate_nip', targetNip);
+      }
+      window.dispatchEvent(
+        new CustomEvent('rwms:navigate', {
+          detail: { tab: 'talent-pool', recordId: lookupKey },
+        })
       );
     }
 
-    if (onNavigateToModule) {
-      onNavigateToModule('talent-pool', targetCandidateId);
+    if (typeof onNavigateToModule === 'function') {
+      onNavigateToModule('talent-pool', lookupKey);
     }
   };
 
