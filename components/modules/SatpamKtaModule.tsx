@@ -460,8 +460,25 @@ export default function SatpamKtaModule({
   })();
   // KTA_SUMMARY_COUNTS_END
 
-  return (
-    <div className="space-y-6">
+  const handleOpenCandidateProfile = (row: any) => {
+    const targetCandidateId = String(
+      row?.candidate_id || row?.id || ''
+    ).trim();
+    if (!targetCandidateId) return;
+
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(
+        'rwms_open_candidate_profile_id',
+        targetCandidateId
+      );
+    }
+
+    if (onNavigateToModule) {
+      onNavigateToModule('talent-pool', targetCandidateId);
+    }
+  };
+
+  return (    <div className="space-y-6">
       {errorMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
           <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
@@ -717,7 +734,8 @@ export default function SatpamKtaModule({
     }
     return filtered.map((r: any) => (
       <tr key={r.rowKey} className="hover:bg-slate-50/80">
-        <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-slate-800">{r.nip}</td>
+        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold">
+</td>
         <td className="px-4 py-3">
           <div className="font-semibold text-slate-900">{r.fullName}</div>
           {r.nik ? <div className="text-[11px] text-slate-500">NIK: {r.nik}</div> : null}
