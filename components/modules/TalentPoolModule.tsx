@@ -540,7 +540,8 @@ export default function TalentPoolModule({
                   )}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">
-                        {isNonaktif ? (
+                        <div className="flex flex-col items-start gap-1">
+                          {isNonaktif ? (
                           <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">
                             NONAKTIF ({formatTanggalIndonesia(cand.end_date)})
                           </span>
@@ -549,6 +550,16 @@ export default function TalentPoolModule({
                             AKTIF
                           </span>
                         )}
+                          {String((cand as any)?.readiness_status || '').toUpperCase() === 'RESERVED' ? (
+                            <span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-800">
+                              RESERVED
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[10px] font-bold text-sky-700">
+                              {String((cand as any)?.readiness_status || 'READY').toUpperCase()}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-2">

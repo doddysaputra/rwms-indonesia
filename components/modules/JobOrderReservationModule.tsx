@@ -1725,7 +1725,7 @@ export default function JobOrderReservationModule({
                         <option key={cand.id} value={cand.id}>
                           {cand.nip ? `[${cand.nip}] ` : cand.candidate_code ? `[${cand.candidate_code}] ` : ''}
                           {cand.full_name}
-                          {cand.hasKta ? ' • KTA AKTIF' : ''}
+                          {String(cand.readiness_status || '').toUpperCase() === 'RESERVED' ? ' • [RESERVED]' : ''}{cand.hasKta ? ' • KTA AKTIF' : ''}
                           {cand.samapta_score ? ` • Samapta: ${cand.samapta_score}` : ''}
                         </option>
                       ))}
