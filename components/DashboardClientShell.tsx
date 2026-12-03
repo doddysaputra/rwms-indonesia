@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import OverviewModule from '@/components/modules/OverviewModule';
@@ -87,6 +87,62 @@ export default function DashboardClientShell({
   const [focusedRecordId, setFocusedRecordId] = useState<string | null>(null);
   const [connStatus, setConnStatus] = useState<string | null>(null);
 
+  const navScrollRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingNavRef = useRef(false);
+  const hasDraggedNavRef = useRef(false);
+  const dragStartXRef = useRef(0);
+  const dragStartScrollLeftRef = useRef(0);
+  const [isDraggingNav, setIsDraggingNav] = useState(false);
+
+  useEffect(() => {
+    const el = navScrollRef.current;
+    if (!el) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      if (e.deltaY !== 0 || e.deltaX !== 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollLeft += e.deltaY !== 0 ? e.deltaY : e.deltaX;
+      }
+    };
+
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleNativeWheel);
+    };
+  }, []);
+
+  const handleNavMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = navScrollRef.current;
+    if (!el || e.button !== 0) return;
+    isDraggingNavRef.current = true;
+    hasDraggedNavRef.current = false;
+    setIsDraggingNav(true);
+    dragStartXRef.current = e.pageX - el.offsetLeft;
+    dragStartScrollLeftRef.current = el.scrollLeft;
+  };
+
+  const handleNavMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = navScrollRef.current;
+    if (!isDraggingNavRef.current || !el) return;
+    e.preventDefault();
+    const x = e.pageX - el.offsetLeft;
+    const walk = x - dragStartXRef.current;
+    if (Math.abs(walk) > 5) {
+      hasDraggedNavRef.current = true;
+    }
+    el.scrollLeft = dragStartScrollLeftRef.current - walk * 1.25;
+  };
+
+  const stopNavDragging = () => {
+    if (!isDraggingNavRef.current) return;
+    isDraggingNavRef.current = false;
+    setIsDraggingNav(false);
+    setTimeout(() => {
+      hasDraggedNavRef.current = false;
+    }, 50);
+  };
+
   const handleNavigateToModule = (tabKey: string, recordId?: string) => {
     setFocusedRecordId(recordId || null);
     setActiveTab(tabKey.replace(/_/g, '-') as TabKey);
@@ -161,7 +217,7 @@ export default function DashboardClientShell({
 
         {/* Navigation Tabs */}
         <nav className="border-t border-white/10 bg-[#2E1D16]">
-          <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto bii-tab-scroll px-4 py-2 sm:px-6" onWheel={(e) => { if (e.deltaY !== 0) { e.currentTarget.scrollLeft += e.deltaY; } }}>
+          <div ref={navScrollRef} onMouseDown={handleNavMouseDown} onMouseMove={handleNavMouseMove} onMouseUp={stopNavDragging} onMouseLeave={stopNavDragging} className={`mx-auto flex max-w-7xl select-none gap-1 overflow-x-auto bii-tab-scroll px-4 py-2 sm:px-6 ${isDraggingNav ? 'cursor-grabbing' : 'cursor-grab'}`}> 
             {NAV_TABS.filter((tab) => { if (tab.key === 'staff-accounts') return effectiveRole === 'SUPER_ADMIN'; if (tab.key === 'area-branch') return isHqLevel; return true; }).map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.key;
@@ -169,7 +225,11 @@ export default function DashboardClientShell({
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
+                    if (hasDraggedNavRef.current) {
+                      e.preventDefault();
+                      return;
+                    }
                     setFocusedRecordId(null);
                     setActiveTab(tab.key);
                   }}
