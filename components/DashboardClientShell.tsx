@@ -69,8 +69,13 @@ const NAV_TABS: Array<{
 
 export default function DashboardClientShell({
   userEmail = '',
-  userRole = 'SUPER_ADMIN',
+  userRole,
+  profile,
 }: DashboardClientShellProps) {
+  const effectiveRole = String(profile?.role || userRole || 'RECRUITER').toUpperCase();
+  const userBranchId: string | null = profile?.branch_id || null;
+  const userBranchLabel: string | null = profile?.branches?.code || profile?.branches?.name || null;
+  const isHqLevel = !userBranchId && ['SUPER_ADMIN', 'DIREKSI', 'GM_OPERATIONAL', 'HR_MANAGER'].includes(effectiveRole);
   const router = useRouter();
   const supabase = createClient();
 
@@ -130,7 +135,7 @@ export default function DashboardClientShell({
             </button>
 
             <span className="rounded-lg bg-[#B87A68]/20 px-2.5 py-1 text-xs font-bold text-[#E2A97E]">
-              {userRole}
+              {effectiveRole}{userBranchLabel ? ' • ' + userBranchLabel : ''}
             </span>
 
             {userEmail && (
@@ -153,7 +158,7 @@ export default function DashboardClientShell({
         {/* Navigation Tabs */}
         <nav className="border-t border-white/10 bg-[#2E1D16]">
           <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto bii-tab-scroll px-4 py-2 sm:px-6" onWheel={(e) => { if (e.deltaY !== 0) { e.currentTarget.scrollLeft += e.deltaY; } }}>
-            {NAV_TABS.map((tab) => {
+            {NAV_TABS.filter((tab) => isHqLevel || tab.key !== 'area-branch').map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.key;
               return (
@@ -181,11 +186,12 @@ export default function DashboardClientShell({
 
       {/* Main Module Workspace */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-        {activeTab === 'overview' && <OverviewModule onNavigate={handleNavigateToModule} />}
+        {activeTab === 'overview' && <OverviewModule onNavigate={handleNavigateToModule} userRole={effectiveRole} userBranchId={userBranchId} />}
 
         {activeTab === 'talent-pool' && (
           <TalentPoolModule
-            userRole={userRole}
+            userRole={effectiveRole}
+            userBranchId={userBranchId}
             focusedCandidateId={focusedRecordId}
             onNavigateToModule={handleNavigateToModule}
           />

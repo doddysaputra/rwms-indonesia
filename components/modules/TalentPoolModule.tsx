@@ -10,12 +10,14 @@ import { AlertCircle, Edit3, Plus, Search, User, X, FileSpreadsheet } from 'luci
 
 interface TalentPoolModuleProps {
   userRole?: string | null;
+  userBranchId?: string | null;
   focusedCandidateId?: string | null;
   onNavigateToModule?: (tabKey: string, candidateId?: string) => void;
 }
 
 export default function TalentPoolModule({
-  userRole = 'SUPER_ADMIN',
+  userRole = 'RECRUITER',
+  userBranchId = null,
   focusedCandidateId = null,
   onNavigateToModule,
 }: TalentPoolModuleProps) {

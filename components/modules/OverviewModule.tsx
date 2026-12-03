@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { AlertTriangle, CheckCircle2, Users, ClipboardList, FileSignature } from 'lucide-react';
 
-export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) => void }) {
+export default function OverviewModule({ onNavigate, userBranchId = null }: { onNavigate: (tab: any) => void; userRole?: string; userBranchId?: string | null }) {
   const supabase = createClient();
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
@@ -46,7 +46,8 @@ export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) 
         )
       ).length;
 
-      const cands = (candRes.data ?? []).map((c: any) => ({
+      const rawCands = userBranchId ? (candRes.data ?? []).filter((c: any) => c.branch_id === userBranchId) : (candRes.data ?? []);
+      const cands = rawCands.map((c: any) => ({
         ...c,
         normalizedReadiness: String(c.readiness_status || 'READY').toUpperCase(),
       }));
@@ -70,7 +71,8 @@ export default function OverviewModule({ onNavigate }: { onNavigate: (tab: any) 
         activePkwt: validPkwt,
       });
 
-      const healthList = (branchRes.data ?? []).map((b: any) => {
+      const scopedBranches = userBranchId ? (branchRes.data ?? []).filter((b: any) => b.id === userBranchId) : (branchRes.data ?? []);
+      const healthList = scopedBranches.map((b: any) => {
         const minQ = Number(b.min_pool_quota ?? 10);
         const idealQ = Number(b.ideal_pool_quota ?? 15);
         const readyCount = cands.filter(
