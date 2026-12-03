@@ -297,6 +297,26 @@ export default function TalentPoolModule({
   })();
   // TP_SUMMARY_CARDS_END
 
+  
+  // OPEN_FOCUSED_PROFILE_EFFECT_START
+  const lastOpenedFocusedIdRef = React.useRef<string>('');
+  useEffect(() => {
+    const storedId = typeof window !== 'undefined' ? window.sessionStorage.getItem('rwms_open_candidate_profile_id') : null;
+    const targetId = String(focusedCandidateId || storedId || '').trim();
+    if (!targetId || !Array.isArray(candidates) || candidates.length === 0) return;
+    if (lastOpenedFocusedIdRef.current === targetId) return;
+    const targetCand = candidates.find((c: any) => String(c?.id || '') === targetId);
+    if (targetCand) {
+      lastOpenedFocusedIdRef.current = targetId;
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem('rwms_open_candidate_profile_id');
+      }
+      setSelectedCandidate(targetCand);
+      setIsFormOpen(true);
+    }
+  }, [focusedCandidateId, candidates]);
+  // OPEN_FOCUSED_PROFILE_EFFECT_END
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">

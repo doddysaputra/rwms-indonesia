@@ -15,6 +15,9 @@ import {
   Award,
   CheckCircle2,
   CreditCard,
+  Edit3,
+  ExternalLink,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
@@ -51,17 +54,27 @@ interface IntegratedCandidateLicenseRow {
   satpam_kta_records?: SatpamKtaSubRecord[];
 }
 
+interface SavedSamaptaLocalEntry {
+  lariMeter?: string;
+  pullChin?: string;
+  sitUp?: string;
+  pushUp?: string;
+  shuttleSec?: string;
+  gender?: 'LAKI-LAKI' | 'PEREMPUAN';
+  ageGroup?: PolriAgeGroup;
+  samapta_a_score: number;
+  samapta_b_avg: number;
+  samapta_nkj: number;
+  samapta_status: string;
+}
+
+interface CandidateLicenseModuleProps {
+  onNavigate?: (tabKey: string, recordId?: string) => void;
+}
+
 const LOCAL_SAMAPTA_STORAGE_KEY = 'rwms_samapta_scores_v1';
 
-function readLocalSamaptaMap(): Record<
-  string,
-  {
-    samapta_a_score: number;
-    samapta_b_avg: number;
-    samapta_nkj: number;
-    samapta_status: string;
-  }
-> {
+function readLocalSamaptaMap(): Record<string, SavedSamaptaLocalEntry> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(LOCAL_SAMAPTA_STORAGE_KEY);
@@ -73,12 +86,7 @@ function readLocalSamaptaMap(): Record<
 
 function writeLocalSamaptaEntry(
   candidateId: string,
-  entry: {
-    samapta_a_score: number;
-    samapta_b_avg: number;
-    samapta_nkj: number;
-    samapta_status: string;
-  }
+  entry: SavedSamaptaLocalEntry
 ) {
   if (typeof window === 'undefined') return;
   try {
@@ -89,11 +97,13 @@ function writeLocalSamaptaEntry(
       JSON.stringify(current)
     );
   } catch {
-    // Abaikan jika storage penuh
+    // Abaikan jika penyimpanan browser penuh
   }
 }
 
-export default function CandidateLicenseModule() {
+export default function CandidateLicenseModule({
+  onNavigate,
+}: CandidateLicenseModuleProps) {
   const supabase = createClient();
 
   const [rows, setRows] = useState<IntegratedCandidateLicenseRow[]>([]);
@@ -171,12 +181,24 @@ export default function CandidateLicenseModule() {
     loadIntegratedData();
   }, [loadIntegratedData]);
 
-  const handleCandidatePick = (id: string) => {
+  const populateCalculatorForCandidate = (id: string) => {
     setSelectedCandidateId(id);
     setErrorMsg(null);
     setSuccessMsg(null);
 
+    if (!id) {
+      setLariMeter('2600');
+      setPullChin('10');
+      setSitUp('32');
+      setPushUp('32');
+      setShuttleSec('17.5');
+      return;
+    }
+
     const found = rows.find((r) => String(r.id) === String(id));
+    const localScores = readLocalSamaptaMap();
+    const savedEntry = localScores[String(id)];
+
     if (found) {
       const rawGender = String(found.gender || '')
         .trim()
@@ -188,6 +210,15 @@ export default function CandidateLicenseModule() {
         rawGender === 'WANITA'
       ) {
         setGender('PEREMPUAN');
+      } else if (
+        rawGender === 'LAKI-LAKI' ||
+        rawGender === 'L' ||
+        rawGender === 'MALE' ||
+        rawGender === 'PRIA'
+      ) {
+        setGender('LAKI-LAKI');
+      } else if (savedEntry?.gender) {
+        setGender(savedEntry.gender);
       } else {
         setGender('LAKI-LAKI');
       }
@@ -196,8 +227,43 @@ export default function CandidateLicenseModule() {
       const ageInfo = calculateExactAge(dob);
       if (ageInfo) {
         setAgeGroup(getPolriAgeGroup(ageInfo.years).group);
+      } else if (savedEntry?.ageGroup) {
+        setAgeGroup(savedEntry.ageGroup);
       }
     }
+
+    if (savedEntry) {
+      if (savedEntry.lariMeter) setLariMeter(savedEntry.lariMeter);
+      if (savedEntry.pullChin) setPullChin(savedEntry.pullChin);
+      if (savedEntry.sitUp) setSitUp(savedEntry.sitUp);
+      if (savedEntry.pushUp) setPushUp(savedEntry.pushUp);
+      if (savedEntry.shuttleSec) setShuttleSec(savedEntry.shuttleSec);
+    } else {
+      setLariMeter('2600');
+      setPullChin('10');
+      setSitUp('32');
+      setPushUp('32');
+      setShuttleSec('17.5');
+    }
+  };
+
+  const handleEditSamaptaFromRow = (candidateId: string) => {
+    populateCalculatorForCandidate(candidateId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenCandidateFullProfile = (candidateId: string) => {
+    if (!candidateId) return;
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(
+        'rwms_open_candidate_profile_id',
+        String(candidateId)
+      );
+    }
+    if (typeof onNavigate === 'function') {
+      onNavigate('talent-pool', String(candidateId));
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const samaptaResult = calculatePolriKesamaptaan({
@@ -209,6 +275,14 @@ export default function CandidateLicenseModule() {
     pushUp: parseFloat(pushUp || '0'),
     shuttleRunDetik: parseFloat(shuttleSec || '0'),
   });
+
+  const selectedCandidate =
+    rows.find((r) => String(r.id) === String(selectedCandidateId)) || null;
+  const isEditingExistingSamapta = Boolean(
+    selectedCandidate &&
+      selectedCandidate.samapta_nkj !== null &&
+      selectedCandidate.samapta_nkj !== undefined
+  );
 
   const handleSaveSamaptaToCandidate = async () => {
     setErrorMsg(null);
@@ -235,7 +309,16 @@ export default function CandidateLicenseModule() {
         .update(scorePayload)
         .eq('id', selectedCandidateId);
 
-      writeLocalSamaptaEntry(selectedCandidateId, scorePayload);
+      writeLocalSamaptaEntry(selectedCandidateId, {
+        ...scorePayload,
+        lariMeter,
+        pullChin,
+        sitUp,
+        pushUp,
+        shuttleSec,
+        gender,
+        ageGroup,
+      });
 
       setRows((prev) =>
         prev.map((item) =>
@@ -255,15 +338,14 @@ export default function CandidateLicenseModule() {
         }
       }
 
-      const picked = rows.find(
-        (r) => String(r.id) === String(selectedCandidateId)
-      );
-      const targetLabel = picked
-        ? `${picked.nip ? picked.nip + ' - ' : ''}${picked.full_name}`
+      const targetLabel = selectedCandidate
+        ? `${selectedCandidate.nip ? selectedCandidate.nip + ' - ' : ''}${selectedCandidate.full_name}`
         : 'Tenaga Kerja';
 
       setSuccessMsg(
-        `Data Nilai Samapta untuk ${targetLabel} (NKJ: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil disimpan dan diperbarui di tabel integrasi.`
+        isEditingExistingSamapta
+          ? `Revisi Data Nilai Samapta untuk ${targetLabel} (NKJ Baru: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil diperbarui di tabel integrasi.`
+          : `Data Nilai Samapta untuk ${targetLabel} (NKJ: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil disimpan dan diperbarui di tabel integrasi.`
       );
 
       await loadIntegratedData();
@@ -315,6 +397,16 @@ export default function CandidateLicenseModule() {
               </p>
             </div>
           </div>
+
+          {isEditingExistingSamapta && selectedCandidate && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900">
+              <Edit3 className="h-3.5 w-3.5 text-amber-700" />
+              <span>
+                Mode Revisi Nilai: {selectedCandidate.full_name} (NKJ Tersimpan:{' '}
+                {selectedCandidate.samapta_nkj})
+              </span>
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -324,7 +416,7 @@ export default function CandidateLicenseModule() {
             </label>
             <select
               value={selectedCandidateId}
-              onChange={(e) => handleCandidatePick(e.target.value)}
+              onChange={(e) => populateCalculatorForCandidate(e.target.value)}
               className="w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3 py-2 text-sm font-semibold text-[#3B261D]"
             >
               <option value="">-- Pilih Tenaga Kerja --</option>
@@ -486,7 +578,18 @@ export default function CandidateLicenseModule() {
           </table>
         </div>
 
-        <div className="mt-4 flex justify-end">
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
+          {selectedCandidateId && (
+            <button
+              type="button"
+              onClick={() => populateCalculatorForCandidate('')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-bold text-stone-700 transition hover:bg-stone-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Pilihan</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={savingScore}
@@ -496,8 +599,12 @@ export default function CandidateLicenseModule() {
             <Save className="h-4 w-4" />
             <span>
               {savingScore
-                ? 'Menyimpan Data Nilai Samapta...'
-                : 'Simpan Data Nilai Samapta'}
+                ? isEditingExistingSamapta
+                  ? 'Memperbarui Data Nilai Samapta...'
+                  : 'Menyimpan Data Nilai Samapta...'
+                : isEditingExistingSamapta
+                  ? 'Perbarui Data Nilai Samapta'
+                  : 'Simpan Data Nilai Samapta'}
             </span>
           </button>
         </div>
@@ -566,15 +673,29 @@ export default function CandidateLicenseModule() {
                       ''
                   ).trim();
 
+                  const hasSamapta =
+                    row.samapta_nkj !== null && row.samapta_nkj !== undefined;
+
                   return (
                     <tr key={row.id} className="hover:bg-[#FDF8F3]">
                       <td className="px-4 py-3">
-                        <div className="font-mono font-bold text-[#3B261D]">
-                          {row.nip || '-'}
-                        </div>
-                        <div className="font-semibold text-stone-900">
-                          {row.full_name}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCandidateFullProfile(row.id)}
+                          title="Klik untuk membuka Profil Lengkap di modul Data Diri & Talent Pool"
+                          className="group cursor-pointer text-left focus:outline-none"
+                        >
+                          <div className="font-mono font-bold text-[#3B261D] group-hover:text-[#9A6351] group-hover:underline">
+                            {row.nip || '-'}
+                          </div>
+                          <div className="inline-flex items-center gap-1 font-semibold text-stone-900 group-hover:text-[#9A6351] group-hover:underline">
+                            <span>{row.full_name}</span>
+                            <ExternalLink className="h-3 w-3 opacity-60 transition group-hover:opacity-100" />
+                          </div>
+                          <div className="text-[10px] font-medium text-[#7A5140] opacity-80 group-hover:opacity-100">
+                            Buka Profil Lengkap &rarr;
+                          </div>
+                        </button>
                       </td>
 
                       <td className="px-4 py-3">
@@ -614,16 +735,17 @@ export default function CandidateLicenseModule() {
                       </td>
 
                       <td className="px-4 py-3">
-                        {row.samapta_nkj !== null &&
-                        row.samapta_nkj !== undefined ? (
+                        {hasSamapta ? (
                           <div>
-                            <span className="font-mono font-extrabold text-[#3B261D]">
-                              NKJ: {row.samapta_nkj}
-                            </span>{' '}
-                            <span className="text-stone-500">
-                              (A: {row.samapta_a_score} | B: {row.samapta_b_avg})
-                            </span>
                             <div>
+                              <span className="font-mono font-extrabold text-[#3B261D]">
+                                NKJ: {row.samapta_nkj}
+                              </span>{' '}
+                              <span className="text-stone-500">
+                                (A: {row.samapta_a_score} | B: {row.samapta_b_avg})
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2">
                               <span
                                 className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                                   (row.samapta_status || '').startsWith('LULUS')
@@ -633,10 +755,28 @@ export default function CandidateLicenseModule() {
                               >
                                 {row.samapta_status}
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => handleEditSamaptaFromRow(row.id)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#B87A68]/45 bg-[#FDF8F3] px-2.5 py-0.5 text-[11px] font-bold text-[#3B261D] transition hover:bg-[#EFE2D5]"
+                              >
+                                <Edit3 className="h-3 w-3 text-[#9A6351]" />
+                                <span>Edit / Revisi Nilai</span>
+                              </button>
                             </div>
                           </div>
                         ) : (
-                          <span className="text-stone-400">Belum dinilai</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-stone-400">Belum dinilai</span>
+                            <button
+                              type="button"
+                              onClick={() => handleEditSamaptaFromRow(row.id)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-700 transition hover:bg-stone-100"
+                            >
+                              <Edit3 className="h-3 w-3 text-[#7A5140]" />
+                              <span>Input Nilai</span>
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>

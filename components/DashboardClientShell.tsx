@@ -205,7 +205,7 @@ export default function DashboardClientShell({
           />
         )}
 
-        {activeTab === 'licenses' && <CandidateLicenseModule />}
+        {activeTab === 'licenses' && <CandidateLicenseModule onNavigate={handleNavigateToModule} />}
 
         {activeTab === 'screening' && <VacancyScreeningModule />}
 
