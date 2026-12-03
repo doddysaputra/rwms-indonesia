@@ -14,6 +14,7 @@ import AreaBranchModule from '@/components/modules/AreaBranchModule';
 import JobOrderReservationModule from '@/components/modules/JobOrderReservationModule';
 import PlacementPkwtModule from '@/components/modules/PlacementPkwtModule';
 import WorkforceMonitoringModule from '@/components/modules/WorkforceMonitoringModule';
+import StaffAccountModule from '@/components/modules/StaffAccountModule';
 import {
   Activity,
   Briefcase,
@@ -26,6 +27,7 @@ import {
   LogOut,
   ShieldAlert,
   ShieldCheck,
+  UserCog,
   Users,
   Wifi,
 } from 'lucide-react';
@@ -47,7 +49,8 @@ type TabKey =
   | 'area-branch'
   | 'job-orders'
   | 'placement-pkwt'
-  | 'monitoring';
+  | 'monitoring'
+  | 'staff-accounts';
 
 const NAV_TABS: Array<{
   key: TabKey;
@@ -65,6 +68,7 @@ const NAV_TABS: Array<{
   { key: 'job-orders', label: 'Job Order, Reservasi & Lowongan', icon: Briefcase },
   { key: 'placement-pkwt', label: 'PKWT & Surat Tugas', icon: FileSignature },
   { key: 'monitoring', label: 'Monitoring Tenaga Kerja', icon: Activity },
+  { key: 'staff-accounts', label: 'Manajemen Akun', icon: UserCog },
 ];
 
 export default function DashboardClientShell({
@@ -158,7 +162,7 @@ export default function DashboardClientShell({
         {/* Navigation Tabs */}
         <nav className="border-t border-white/10 bg-[#2E1D16]">
           <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto bii-tab-scroll px-4 py-2 sm:px-6" onWheel={(e) => { if (e.deltaY !== 0) { e.currentTarget.scrollLeft += e.deltaY; } }}>
-            {NAV_TABS.filter((tab) => isHqLevel || tab.key !== 'area-branch').map((tab) => {
+            {NAV_TABS.filter((tab) => { if (tab.key === 'staff-accounts') return effectiveRole === 'SUPER_ADMIN'; if (tab.key === 'area-branch') return isHqLevel; return true; }).map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.key;
               return (
@@ -236,6 +240,10 @@ export default function DashboardClientShell({
         )}
 
         {activeTab === 'monitoring' && <WorkforceMonitoringModule />}
+
+        {activeTab === 'staff-accounts' && effectiveRole === 'SUPER_ADMIN' && (
+          <StaffAccountModule currentUserEmail={userEmail} />
+        )}
       </main>
 
       {/* Global Copyright Footer */}
