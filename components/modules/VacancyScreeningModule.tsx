@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { Plus, UserPlus, CheckCircle2, XCircle, Search, FileSpreadsheet } from 'lucide-react';
+import { Plus, UserPlus, CheckCircle2, XCircle, Search, FileSpreadsheet, Filter, ArrowUpRight, X } from 'lucide-react';
 import type { Applicant, Branch, JobVacancy, Position } from '@/types/database.types';
 
-export default function VacancyScreeningModule() {
+export default function VacancyScreeningModule({ onNavigateToModule }: { onNavigateToModule?: (tabKey: string, recordId?: string) => void } = {}) {
   const supabase = createClient();
   const [vacancies, setVacancies] = useState<JobVacancy[]>([]);
   const [applicants, setApplicants] = useState<Applicant[]>([]);
@@ -17,16 +17,12 @@ export default function VacancyScreeningModule() {
   const [screeningStatusFilter, setScreeningStatusFilter] = useState('ALL');
 
   // Form Lowongan Baru
-  const [title, setTitle] = useState('');
-  const [branchId, setBranchId] = useState('');
-  const [positionId, setPositionId] = useState('');
-  const [quota, setQuota] = useState(10);
   const [salaryRange, setSalaryRange] = useState('Rp 4.800.000 - Rp 5.500.000');
 
   async function loadAll() {
     setLoading(true);
     const [vRes, aRes, bRes, pRes, cRes, appRes] = await Promise.all([
-      supabase.from('job_vacancies').select('*, branches(name, city), positions(title, category), client_users(user_code, user_name), client_sites(site_name)').order('created_at', { ascending: false }),
+      supabase.from('job_vacancies').select('*, branches(name, city), provinces(name), positions(title, category), client_users(user_code, user_name), client_sites(site_name), job_orders(job_order_code)').order('created_at', { ascending: false }),
       supabase.from('applicants').select('*, branches(name), positions(title)').order('created_at', { ascending: false }),
       supabase.from('branches').select('*').eq('is_active', true),
       supabase.from('positions').select('*').eq('is_active', true),
@@ -141,32 +137,9 @@ export default function VacancyScreeningModule() {
     loadAll();
   }, []);
 
-  async function handleCreateVacancy(e: React.FormEvent) {
-    e.preventDefault();
-    const code = `VAC-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const { error } = await supabase.from('job_vacancies').insert({
-      code,
-      title: title.trim(),
-      branch_id: branchId,
-      position_id: positionId,
-      quota: Number(quota),
-      salary_range: salaryRange,
-      status: 'OPEN',
-    });
-    if (error) {
-      setMsg(`Gagal membuat lowongan: ${error.message}`);
-    } else {
-      setMsg(`Lowongan ${code} berhasil dipublikasikan.`);
-      setTitle('');
-      await loadAll();
-    }
-  }
+  
 
-  async function handleToggleVacancyStatus(v: JobVacancy) {
-    const nextStatus = v.status === 'OPEN' ? 'CLOSED' : 'OPEN';
-    await supabase.from('job_vacancies').update({ status: nextStatus }).eq('id', v.id);
-    await loadAll();
-  }
+  
 
   async function handleUpdateScreening(app: any, nextStatus: Applicant['screening_status']) {
     if (app._source === 'candidates') {
@@ -354,20 +327,33 @@ export default function VacancyScreeningModule() {
 
   
   // SCREENING_SEARCH_FILTER_START
+  const [selectedVacancyCodeFilter, setSelectedVacancyCodeFilter] = useState<string>('');
+
   const filteredApplicants = applicants.filter((a: any) => {
     const statusVal = String(a?.screening_status || '').trim().toUpperCase();
     if (screeningStatusFilter !== 'ALL' && statusVal !== screeningStatusFilter) {
       return false;
     }
+
+    const rowVCodes = Array.from(
+      new Set([
+        ...(typeof getScreeningVacancyCodes === 'function' ? getScreeningVacancyCodes(a) : []),
+        ...String(a?.vacancy_code || '')
+          .split(/[,;|]+/)
+          .map((s: string) => s.trim().toUpperCase())
+          .filter(Boolean),
+      ])
+    );
+
+    if (selectedVacancyCodeFilter && !rowVCodes.includes(selectedVacancyCodeFilter)) {
+      return false;
+    }
+
     const q = screeningSearch.trim().toLowerCase();
     if (!q) return true;
     const nameMatch = String(a?.full_name || '').toLowerCase().includes(q);
     const nikMatch = String(a?.nik || '').toLowerCase().includes(q);
-    const vCodes = [
-      ...(typeof getScreeningVacancyCodes === 'function' ? getScreeningVacancyCodes(a) : []),
-      ...String(a?.vacancy_code || '').split(/[,;|]+/).map((s: string) => s.trim()),
-    ];
-    const vacMatch = vCodes.some((vCode) => vCode.toLowerCase().includes(q));
+    const vacMatch = rowVCodes.some((vCode) => vCode.toLowerCase().includes(q));
     return nameMatch || nikMatch || vacMatch;
   });
   // SCREENING_SEARCH_FILTER_END
@@ -470,12 +456,11 @@ export default function VacancyScreeningModule() {
       'No',
       'Kode Lowongan',
       'Judul Lowongan',
-      'Posisi / Jabatan',
+      'User / Klien',
+      'Site Penempatan',
       'Cabang / Penempatan',
-      'Kota',
       'Kuota',
       'Jumlah Pelamar Masuk',
-      'Rentang Gaji',
       'Status',
     ];
 
@@ -499,12 +484,11 @@ export default function VacancyScreeningModule() {
         String(idx + 1),
         escapeCsvCell(vCode, true),
         escapeCsvCell(v?.title),
-        escapeCsvCell(v?.positions?.title),
+        escapeCsvCell(v?.client_users?.user_name || 'Stok Internal Cabang'),
+        escapeCsvCell(v?.client_sites?.site_name || v?.site_name || '-'),
         escapeCsvCell(v?.branches?.name),
-        escapeCsvCell(v?.branches?.city),
         String(v?.quota ?? 0),
         String(matchedCount),
-        escapeCsvCell(v?.salary_range),
         escapeCsvCell(v?.status),
       ];
       csvLines.push(rowCells.join(','));
@@ -516,7 +500,7 @@ export default function VacancyScreeningModule() {
     const link = document.createElement('a');
     const todayStr = new Date().toISOString().slice(0, 10);
     link.href = url;
-    link.setAttribute('download', `Daftar_Lowongan_Kerja_PT_BII_${todayStr}.csv`);
+    link.setAttribute('download', `Monitoring_Lowongan_PT_BII_${todayStr}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -608,7 +592,7 @@ export default function VacancyScreeningModule() {
   // SUMMARY_CARDS_END
 
   return (
-          <div className="space-y-6">
+    <div className="space-y-6">
       <div data-screening-summary="1" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Kuota Lowongan</div>
@@ -645,269 +629,327 @@ export default function VacancyScreeningModule() {
       </div>
 
       {msg && (
-                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
-                    {msg}
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-900">
+          {msg}
         </div>
       )}
 
-      {/* Buka Lowongan Baru */}
-      <form onSubmit={handleCreateVacancy} className="bg-white p-6 rounded-xl border border-slate-200 space-y-4">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Plus className="w-4 h-4 text-emerald-600" /> Publikasikan Lowongan Kerja Baru
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <input
-            required
-            placeholder="Judul Lowongan (mis. Satpam Gada Pratama)"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-xs lg:col-span-2"
-          />
-          <select
-            required
-            value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
-          >
-            <option value="">-- Pilih Cabang --</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <select
-            required
-            value={positionId}
-            onChange={(e) => setPositionId(e.target.value)}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
-          >
-            <option value="">-- Pilih Posisi --</option>
-            {positions.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min={1}
-              value={quota}
-              onChange={(e) => setQuota(Number(e.target.value))}
-              className="w-20 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
-              title="Kuota"
-            />
+      {/* Panel Monitoring & Filter Klik Daftar Lowongan Kerja (Read-Only dari Job Order & Database User) */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-[#3B261D]">
+              Panel Monitoring &amp; Filter Lowongan Kerja ({vacancies.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Terpusat dari modul <strong>Job Order, Reservasi &amp; Lowongan</strong>. Klik baris lowongan untuk menyaring pelamar di bawah.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedVacancyCodeFilter && (
+              <button
+                type="button"
+                onClick={() => setSelectedVacancyCodeFilter('')}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <X className="h-3.5 w-3.5" />
+                Reset Filter ({selectedVacancyCodeFilter})
+              </button>
+            )}
+            {onNavigateToModule && (
+              <button
+                type="button"
+                onClick={() => onNavigateToModule('job-orders')}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-3 py-1.5 text-xs font-bold text-[#E2A97E] hover:bg-[#523629]"
+              >
+                Kelola / Buat Lowongan di Job Order
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
-              type="submit"
-              className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg px-3 py-2 text-xs"
+              type="button"
+              data-btn="vacancies-export-csv"
+              onClick={handleExportVacanciesCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
             >
-              Simpan
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Export CSV / Excel
             </button>
           </div>
         </div>
-      </form>
 
-      {/* Daftar Lowongan */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Daftar Lowongan Kerja ({vacancies.length})
-          </h3>
-          <button
-            type="button"
-            data-btn="vacancies-export-csv"
-            onClick={handleExportVacanciesCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            Export CSV / Excel
-          </button>
-        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b text-slate-600">
+            <thead className="border-b bg-slate-50 text-slate-600">
               <tr>
-                <th className="py-2 px-3">Kode</th>
-                <th className="py-2 px-3">Judul Lowongan</th>
-                <th className="py-2 px-3">Cabang</th>
-                <th className="py-2 px-3">Kuota</th>
-              <th className="py-2 px-3">Status</th>
-                <th className="py-2 px-3">Aksi</th>
+                <th className="px-3 py-2.5">Kode Lowongan</th>
+                <th className="px-3 py-2.5">Judul Lowongan</th>
+                <th className="px-3 py-2.5">User (Klien) &amp; Site</th>
+                <th className="px-3 py-2.5">Cabang</th>
+                <th className="px-3 py-2.5">Kuota &amp; Pelamar Masuk</th>
+                <th className="px-3 py-2.5">Status</th>
+                <th className="px-3 py-2.5 text-right">Filter Pelamar</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {vacancies.map((v) => (
-                <tr key={v.id}>
-                  <td className="py-2 px-3 font-mono">{v.code}</td>
-                  <td className="py-2 px-3 font-semibold">{v.title}</td>
-                  <td className="py-2 px-3"><div className="font-medium text-slate-800">{v.branches?.name}</div>{(v as any)?.client_users?.user_name && (<div className="text-[11px] text-[#B87A68] font-semibold">{(v as any).client_users.user_name} • {(v as any).client_sites?.site_name || (v as any).site_name || '-'}</div>)}</td>
-                  <td className="py-2.5 px-3 min-w-[140px]">
-                    {(() => {
-                      const m = getVacancyQuotaMetrics((v as any)?.code, v.quota);
-                      return (
-                        <div className="space-y-1">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="font-semibold text-slate-900">{m.quotaNum}</span>
-                            <span className={`text-[11px] font-bold ${m.textColor}`}>{m.rawPct}%</span>
-                          </div>
-                          <div data-quota-bar="1" className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                            <div
-                              className={`h-full rounded-full transition-all ${m.barColor}`}
-                              style={{ width: `${m.barPct}%` }}
-                            />
-                          </div>
-                          <div data-quota-applicants="1" className="text-[11px] font-medium text-slate-600">
-                            {m.matched} / {m.quotaNum} Pelamar Masuk
-                          </div>
+              {vacancies.map((v: any) => {
+                const vCode = String(v?.code || '').trim().toUpperCase();
+                const isSelected = selectedVacancyCodeFilter === vCode;
+                const m = getVacancyQuotaMetrics(vCode, v.quota);
+
+                return (
+                  <tr
+                    key={v.id}
+                    onClick={() => setSelectedVacancyCodeFilter(isSelected ? '' : vCode)}
+                    className={`cursor-pointer transition ${
+                      isSelected
+                        ? 'bg-[#FDF7F4] ring-1 ring-inset ring-[#B87A68]/50'
+                        : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <td className="px-3 py-2.5">
+                      <div className="font-mono font-extrabold text-[#3B261D]">{vCode}</div>
+                      {v?.job_orders?.job_order_code && (
+                        <div className="font-mono text-[11px] font-semibold text-slate-500">
+                          {v.job_orders.job_order_code}
                         </div>
-                      );
-                    })()}
-                  </td>
-                <td className="py-2 px-3">
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold ${
-                        v.status === 'OPEN' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {v.status}
-                    </span>
-                  </td>
-                  <td className="py-2 px-3">
-                    <button
-                      onClick={() => handleToggleVacancyStatus(v)}
-                      className="text-blue-600 hover:underline font-medium"
-                    >
-                      {v.status === 'OPEN' ? 'Tutup Lowongan' : 'Buka Kembali'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-slate-900">{v.title}</div>
+                      {v.positions?.title && (
+                        <div className="text-[11px] text-slate-500">{v.positions.title}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      {v?.client_users?.user_name ? (
+                        <>
+                          <div className="font-semibold text-slate-900">
+                            {v.client_users.user_code ? `[${v.client_users.user_code}] ` : ''}
+                            {v.client_users.user_name}
+                          </div>
+                          <div className="text-[11px] font-medium text-[#B87A68]">
+                            Site: {v.client_sites?.site_name || v.site_name || '-'}
+                          </div>
+                        </>
+                      ) : (
+                        <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          Kebutuhan Stok Internal Cabang
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700"><div className="font-medium text-slate-800">{v.branches?.name || '-'}</div>{v?.provinces?.name && (<div className="text-[11px] text-slate-500">{v.provinces.name}</div>)}</td>
+                    <td className="min-w-[140px] px-3 py-2.5">
+                      <div className="space-y-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="font-semibold text-slate-900">{m.quotaNum}</span>
+                          <span className={`text-[11px] font-bold ${m.textColor}`}>{m.rawPct}%</span>
+                        </div>
+                        <div data-quota-bar="1" className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            className={`h-full rounded-full transition-all ${m.barColor}`}
+                            style={{ width: `${m.barPct}%` }}
+                          />
+                        </div>
+                        <div data-quota-applicants="1" className="text-[11px] font-medium text-slate-600">
+                          {m.matched} / {m.quotaNum} Pelamar Masuk
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded px-2 py-0.5 font-semibold ${
+                          v.status === 'OPEN'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {v.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedVacancyCodeFilter(isSelected ? '' : vCode);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                          isSelected
+                            ? 'bg-[#3B261D] text-[#E2A97E]'
+                            : 'border border-slate-300 bg-white text-slate-700 hover:border-[#B87A68] hover:text-[#3B261D]'
+                        }`}
+                      >
+                        <Filter className="h-3 w-3" />
+                        {isSelected ? 'Difilter ✓' : 'Filter Pelamar'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </div>
 
       {/* Pipeline Screening Pelamar */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-slate-900">
-              Screening Pelamar &amp; Hasil Samapta ({filteredApplicants.length}{(screeningSearch.trim() || screeningStatusFilter !== 'ALL') ? ` dari ${applicants.length}` : ''})
+              Screening Pelamar &amp; Hasil Samapta ({filteredApplicants.length}
+              {(screeningSearch.trim() || screeningStatusFilter !== 'ALL' || selectedVacancyCodeFilter)
+                ? ` dari ${applicants.length}`
+                : ''})
             </h3>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-btn="screening-export-csv"
-                onClick={handleExportScreeningCsv}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                Export CSV / Excel
-              </button>
-              <select
-                value={screeningStatusFilter}
-                onChange={(e) => setScreeningStatusFilter(e.target.value)}
-                aria-label="Filter Status Screening"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#B87A68] focus:outline-none"
-              >
-                <option value="ALL">Semua Status</option>
-                <option value="SCREENING">SCREENING</option>
-                <option value="APPLIED">APPLIED</option>
-                <option value="PASSED">PASSED</option>
-                <option value="PROMOTED">PROMOTED</option>
-                <option value="REJECTED">REJECTED</option>
-              </select>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={screeningSearch}
-                  onChange={(e) => setScreeningSearch(e.target.value)}
-                  placeholder="Cari Nama / NIK / Kode Lowongan..."
-                  className="w-64 rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-[#B87A68] focus:outline-none"
-                />
-              </div>
+            {selectedVacancyCodeFilter && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B87A68]/40 bg-[#FDF7F4] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]">
+                Lowongan: {selectedVacancyCodeFilter}
+                <button
+                  type="button"
+                  onClick={() => setSelectedVacancyCodeFilter('')}
+                  className="rounded-full p-0.5 hover:bg-[#B87A68]/20"
+                  title="Hapus Filter Lowongan"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-btn="screening-export-csv"
+              onClick={handleExportScreeningCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Export CSV / Excel
+            </button>
+            <select
+              value={screeningStatusFilter}
+              onChange={(e) => setScreeningStatusFilter(e.target.value)}
+              aria-label="Filter Status Screening"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#B87A68] focus:outline-none"
+            >
+              <option value="ALL">Semua Status</option>
+              <option value="SCREENING">SCREENING</option>
+              <option value="APPLIED">APPLIED</option>
+              <option value="PASSED">PASSED</option>
+              <option value="PROMOTED">PROMOTED</option>
+              <option value="REJECTED">REJECTED</option>
+            </select>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={screeningSearch}
+                onChange={(e) => setScreeningSearch(e.target.value)}
+                placeholder="Cari Nama / NIK / Kode Lowongan..."
+                className="w-64 rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-[#B87A68] focus:outline-none"
+              />
             </div>
           </div>
+        </div>
         {loading ? (
           <p className="text-xs text-slate-500">Memuat data pelamar...</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b text-slate-600">
+              <thead className="border-b bg-slate-50 text-slate-600">
                 <tr>
-                  <th className="py-2 px-3">Nama &amp; NIK</th>
-                  <th className="py-2 px-3">Cabang / Posisi</th>
-                  <th className="py-2 px-3">Kontak</th>
-                  <th data-col="lowongan" className="px-4 py-3">Lowongan</th>
-              <th className="py-2 px-3">Status Screening</th>
-                  <th className="py-2 px-3">Tindakan HR</th>
+                  <th className="px-3 py-2">Nama &amp; NIK</th>
+                  <th className="px-3 py-2">Cabang / Posisi</th>
+                  <th className="px-3 py-2">Kontak</th>
+                  <th data-col="lowongan" className="px-4 py-3">Lowongan &amp; Tujuan</th>
+                  <th className="px-3 py-2">Status Screening</th>
+                  <th className="px-3 py-2">Tindakan HR</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {filteredApplicants.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 px-3 text-center text-xs text-slate-500">
-                      {(screeningSearch.trim() || screeningStatusFilter !== 'ALL') ? 'Tidak ada pelamar yang sesuai dengan filter pencarian.' : 'Belum ada data pelamar.'}
+                    <td colSpan={6} className="px-3 py-6 text-center text-xs text-slate-500">
+                      {(screeningSearch.trim() || screeningStatusFilter !== 'ALL' || selectedVacancyCodeFilter)
+                        ? 'Tidak ada pelamar yang sesuai dengan filter pencarian.'
+                        : 'Belum ada data pelamar.'}
                     </td>
                   </tr>
                 )}
-                {filteredApplicants.map((a) => (
-                  <tr key={a.id}>
-                    <td className="py-2.5 px-3">
-                      <div className="font-semibold text-slate-900">{a.full_name}</div>
-                      <div className="text-[11px] text-slate-500 font-mono">NIK: {a.nik}</div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div>{a.positions?.title}</div>
-                      <div className="text-[11px] text-slate-500">{a.branches?.name}</div>
-                    </td>
-                    <td className="py-2.5 px-3">{a.phone}</td>
-                    <td data-col="lowongan" className="whitespace-nowrap px-4 py-3">
-                  {getScreeningVacancyCodes(a).length > 0 ? (
-                    <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
-                      {getScreeningVacancyCodes(a).map((vCode) => (
-                        <span
-                          key={vCode}
-                          className="rounded-md border border-[#B87A68]/35 bg-[#FDF7F4] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]"
-                        >
-                          {vCode}
+                {filteredApplicants.map((a) => {
+                  const codes = getScreeningVacancyCodes(a);
+                  const matchedVacObj = (vacancies as any[]).find((v) =>
+                    codes.includes(String(v?.code || '').trim().toUpperCase())
+                  );
+
+                  return (
+                    <tr key={a.id}>
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-slate-900">{a.full_name}</div>
+                        <div className="font-mono text-[11px] text-slate-500">NIK: {a.nik}</div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div>{a.positions?.title}</div>
+                        <div className="text-[11px] text-slate-500">{a.branches?.name}</div>
+                      </td>
+                      <td className="px-3 py-2.5">{a.phone}</td>
+                      <td data-col="lowongan" className="px-4 py-3">
+                        {codes.length > 0 ? (
+                          <div className="space-y-1">
+                            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                              {codes.map((vCode) => (
+                                <span
+                                  key={vCode}
+                                  className="rounded-md border border-[#B87A68]/35 bg-[#FDF7F4] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]"
+                                >
+                                  {vCode}
+                                </span>
+                              ))}
+                            </div>
+                            {matchedVacObj && (
+                              <div className="text-[11px] text-slate-500">
+                                {matchedVacObj.client_users?.user_name
+                                  ? `${matchedVacObj.client_users.user_name} • ${matchedVacObj.client_sites?.site_name || matchedVacObj.site_name || '-'}`
+                                  : 'Kebutuhan Stok Internal Cabang'}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-stone-400">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">
+                          {a.screening_status}
                         </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-xs text-stone-400">-</span>
-                  )}
-                </td>
-                <td className="py-2.5 px-3">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold">{a.screening_status}</span>
-                    </td>
-                    <td className="py-2.5 px-3 flex flex-wrap gap-1.5">
-                      {a.screening_status !== 'PROMOTED' && a.screening_status !== 'REJECTED' && (
-                        <>
-                          <button
-                            onClick={() => handleUpdateScreening(a, 'PASSED')}
-                            className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 hover:bg-blue-100 px-2 py-1 rounded font-medium"
-                          >
-                            <CheckCircle2 className="w-3 h-3" /> Lulus Samapta
-                          </button>
-                          <button
-                            onClick={() => handlePromoteToCandidate(a)}
-                            className="inline-flex items-center gap-1 bg-emerald-600 text-white hover:bg-emerald-500 px-2.5 py-1 rounded font-medium"
-                          >
-                            <UserPlus className="w-3 h-3" /> Promosi ke Talent Pool
-                          </button>
-                          <button
-                            onClick={() => handleUpdateScreening(a, 'REJECTED')}
-                            className="inline-flex items-center gap-1 bg-red-50 text-red-700 hover:bg-red-100 px-2 py-1 rounded font-medium"
-                          >
-                            <XCircle className="w-3 h-3" /> Tolak
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="flex flex-wrap gap-1.5 px-3 py-2.5">
+                        {a.screening_status !== 'PROMOTED' && a.screening_status !== 'REJECTED' && (
+                          <>
+                            <button
+                              onClick={() => handleUpdateScreening(a, 'PASSED')}
+                              className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-1 font-medium text-blue-700 hover:bg-blue-100"
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> Lulus Samapta
+                            </button>
+                            <button
+                              onClick={() => handlePromoteToCandidate(a)}
+                              className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-500"
+                            >
+                              <UserPlus className="h-3 w-3" /> Promosi ke Talent Pool
+                            </button>
+                            <button
+                              onClick={() => handleUpdateScreening(a, 'REJECTED')}
+                              className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-1 font-medium text-red-700 hover:bg-red-100"
+                            >
+                              <XCircle className="h-3 w-3" /> Tolak
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

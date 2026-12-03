@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   Edit3,
   Globe,
-  Megaphone,
+  Layers,
   Plus,
   Search,
   ShieldCheck,
@@ -69,6 +69,7 @@ interface CandidateOption {
 interface JobOrderRecord {
   id: string;
   job_order_code: string;
+  position_id?: string | null;
   position_title: string;
   quota_needed: number;
   fulfilled_count?: number | null;
@@ -82,6 +83,7 @@ interface JobOrderRecord {
   client_site_id?: string | null;
   provinces?: { name?: string } | null;
   branches?: { name?: string } | null;
+  positions?: { title?: string } | null;
   client_users?: { user_code?: string; user_name?: string } | null;
   client_sites?: { site_name?: string } | null;
 }
@@ -102,11 +104,6 @@ interface JobVacancyRecord {
   branch_id?: string | null;
   position_id?: string | null;
   created_at?: string;
-  branches?: { name?: string; city?: string } | null;
-  provinces?: { name?: string } | null;
-  positions?: { title?: string } | null;
-  client_users?: { user_code?: string; user_name?: string } | null;
-  client_sites?: { site_name?: string } | null;
 }
 
 interface ReservationRecord {
@@ -140,7 +137,7 @@ export default function JobOrderReservationModule({
 }: JobOrderReservationModuleProps) {
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'job_orders' | 'vacancies' | 'reservations'>('job_orders');
+  const [activeTab, setActiveTab] = useState<'job_orders' | 'reservations'>('job_orders');
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -153,15 +150,17 @@ export default function JobOrderReservationModule({
   const [clientSites, setClientSites] = useState<ClientSiteOption[]>([]);
   const [positions, setPositions] = useState<PositionOption[]>([]);
   const [candidates, setCandidates] = useState<CandidateOption[]>([]);
+  const [applicantCodesList, setApplicantCodesList] = useState<{ key: string; codes: string[] }[]>([]);
 
   // Records
   const [jobOrders, setJobOrders] = useState<JobOrderRecord[]>([]);
   const [vacancies, setVacancies] = useState<JobVacancyRecord[]>([]);
   const [reservations, setReservations] = useState<ReservationRecord[]>([]);
 
-  // Form Terpadu: Job Order + Publikasi Daftar Lowongan Kerja
+  // Form Terpadu
   const [editingJobOrderId, setEditingJobOrderId] = useState<string | null>(null);
   const [editingVacancyId, setEditingVacancyId] = useState<string | null>(null);
+  const [isInternalBuffer, setIsInternalBuffer] = useState<boolean>(false);
   const [clientUserId, setClientUserId] = useState<string>(focusedUserId || '');
   const [provinceId, setProvinceId] = useState<string>('');
   const [branchId, setBranchId] = useState<string>('');
@@ -175,8 +174,9 @@ export default function JobOrderReservationModule({
   const [jobOrderStatus, setJobOrderStatus] = useState<string>('OPEN');
   const [publishVacancyNow, setPublishVacancyNow] = useState<boolean>(true);
 
-  // Filter Pencarian
+  // Filter Pencarian & Skema
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [schemeFilter, setSchemeFilter] = useState<'ALL' | 'CLIENT' | 'INTERNAL'>('ALL');
 
   // Form Reservation
   const [editingReservationId, setEditingReservationId] = useState<string | null>(null);
@@ -196,6 +196,7 @@ export default function JobOrderReservationModule({
         clientSiteRes,
         posRes,
         candRes,
+        candAppRes,
         ktaRes,
         joRes,
         vacRes,
@@ -214,8 +215,11 @@ export default function JobOrderReservationModule({
         supabase.from('positions').select('id, code, title, category').order('title', { ascending: true }),
         supabase
           .from('candidates')
-          .select('id, nip, candidate_code, full_name, branch_id, samapta_score, status, readiness_status')
+          .select('id, nip, candidate_code, full_name, email, nik, branch_id, samapta_score, status, readiness_status, vacancy_code')
           .order('full_name', { ascending: true }),
+        supabase
+          .from('candidate_applications')
+          .select('id, candidate_id, applicant_email, applicant_nik, vacancy_code'),
         supabase.from('satpam_kta_records').select('candidate_id, status'),
         supabase
           .from('job_orders')
@@ -223,6 +227,7 @@ export default function JobOrderReservationModule({
             `
             id,
             job_order_code,
+            position_id,
             position_title,
             quota_needed,
             fulfilled_count,
@@ -236,6 +241,7 @@ export default function JobOrderReservationModule({
             client_site_id,
             provinces ( name ),
             branches ( name ),
+            positions ( title ),
             client_users ( user_code, user_name ),
             client_sites!client_site_id( site_name )
           `
@@ -243,16 +249,7 @@ export default function JobOrderReservationModule({
           .order('created_at', { ascending: false }),
         supabase
           .from('job_vacancies')
-          .select(
-            `
-            *,
-            branches ( name, city ),
-            provinces ( name ),
-            positions ( title ),
-            client_users ( user_code, user_name ),
-            client_sites ( site_name )
-          `
-          )
+          .select('*')
           .order('created_at', { ascending: false }),
         supabase
           .from('job_order_reservations')
@@ -296,6 +293,33 @@ export default function JobOrderReservationModule({
           .map((k) => String(k.candidate_id))
       );
 
+      // Kumpulkan pemetaan pelamar masuk per kode lowongan agar sinkron 100% dengan Screening Pelamar
+      const appMap = new Map<string, Set<string>>();
+      const addApplicantCode = (uniquePersonKey: string, rawCode: any) => {
+        if (!uniquePersonKey || !rawCode) return;
+        if (!appMap.has(uniquePersonKey)) appMap.set(uniquePersonKey, new Set<string>());
+        String(rawCode)
+          .split(/[,;|]+/)
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+          .forEach((c) => appMap.get(uniquePersonKey)!.add(c));
+      };
+
+      ((candRes.data || []) as any[]).forEach((c) => {
+        const pKey = String(c.id || c.nik || c.email || c.full_name || '').trim().toLowerCase();
+        addApplicantCode(pKey, c.vacancy_code);
+      });
+      ((candAppRes.data || []) as any[]).forEach((a) => {
+        const pKey = String(a.candidate_id || a.applicant_nik || a.applicant_email || a.id || '').trim().toLowerCase();
+        addApplicantCode(pKey, a.vacancy_code);
+      });
+
+      const normalizedApplicants: { key: string; codes: string[] }[] = [];
+      appMap.forEach((setVal, key) => {
+        normalizedApplicants.push({ key, codes: Array.from(setVal) });
+      });
+      setApplicantCodesList(normalizedApplicants);
+
       if (candRes.data) {
         const enrichedCands = (candRes.data as CandidateOption[]).map((c) => ({
           ...c,
@@ -304,13 +328,25 @@ export default function JobOrderReservationModule({
         setCandidates(enrichedCands);
       }
 
-      if (joRes.data) setJobOrders(joRes.data as unknown as JobOrderRecord[]);
-      if (vacRes.data) setVacancies(vacRes.data as unknown as JobVacancyRecord[]);
-      if (resvRes.data) setReservations(resvRes.data as unknown as ReservationRecord[]);
+      if (!joRes.error && joRes.data) {
+        setJobOrders(joRes.data as unknown as JobOrderRecord[]);
+      } else if (joRes.error) {
+        const fbJo = await supabase.from('job_orders').select('*').order('created_at', { ascending: false });
+        if (fbJo.data) setJobOrders(fbJo.data as unknown as JobOrderRecord[]);
+      }
+
+      if (!vacRes.error && vacRes.data) {
+        setVacancies(vacRes.data as unknown as JobVacancyRecord[]);
+      }
+
+      if (!resvRes.error && resvRes.data) {
+        setReservations(resvRes.data as unknown as ReservationRecord[]);
+      }
 
       if (focusedUserId) {
         const targetUser = cuList.find((u) => u.id === focusedUserId);
         if (targetUser) {
+          setIsInternalBuffer(false);
           setClientUserId(targetUser.id);
           if (targetUser.province_id) setProvinceId(targetUser.province_id);
           if (targetUser.branch_id) setBranchId(targetUser.branch_id);
@@ -331,9 +367,18 @@ export default function JobOrderReservationModule({
     fetchAllData();
   }, [fetchAllData]);
 
-  // Saat User dipilih dari Master Database User -> otomatis tarik Kode User, Area User, dan Cabang User
   const selectedUserObj = clientUsers.find((u) => u.id === clientUserId) || null;
   const userExistingSites = clientSites.filter((s) => s.client_user_id === clientUserId);
+
+  const handleToggleInternalBuffer = (checked: boolean) => {
+    setIsInternalBuffer(checked);
+    setClientUserId('');
+    setManualSiteName('');
+    if (checked && positionId) {
+      const foundPos = positions.find((p) => p.id === positionId);
+      if (foundPos) setPositionTitle(foundPos.title);
+    }
+  };
 
   const handleSelectClientUser = (uid: string) => {
     setClientUserId(uid);
@@ -366,9 +411,7 @@ export default function JobOrderReservationModule({
   const handleSelectPosition = (pid: string) => {
     setPositionId(pid);
     const foundPos = positions.find((p) => p.id === pid);
-    if (foundPos && !positionTitle.trim()) {
-      setPositionTitle(foundPos.title);
-    } else if (foundPos) {
+    if (foundPos) {
       setPositionTitle(foundPos.title);
     }
   };
@@ -392,6 +435,7 @@ export default function JobOrderReservationModule({
   const resetJobOrderForm = () => {
     setEditingJobOrderId(null);
     setEditingVacancyId(null);
+    setIsInternalBuffer(false);
     setClientUserId('');
     setProvinceId('');
     setBranchId('');
@@ -414,81 +458,97 @@ export default function JobOrderReservationModule({
     setReservationNotes('');
   };
 
-  // Simpan Terpadu: Master User -> Auto-Simpan Site -> Job Order -> Terbitkan Lowongan Kerja
   const handleSaveUnifiedJobOrderAndVacancy = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (!clientUserId) {
-      setErrorMsg('Nama User wajib dipilih dari Database User sebagai Master Data utama.');
-      return;
-    }
-    if (!provinceId || !branchId) {
-      setErrorMsg('Area User (Provinsi) dan Cabang Operasional wajib ditentukan.');
-      return;
-    }
-    if (!manualSiteName.trim()) {
-      setErrorMsg('Nama Site / Lokasi Penempatan wajib diisi.');
-      return;
-    }
-    if (!positionTitle.trim()) {
-      setErrorMsg('Posisi / Judul Lowongan wajib diisi.');
-      return;
+    if (isInternalBuffer) {
+      if (!positionId) {
+        setErrorMsg('Pilih Master Posisi / Jabatan untuk Kebutuhan Stok Internal Cabang.');
+        return;
+      }
+      if (!provinceId || !branchId) {
+        setErrorMsg('Pilih Area (Provinsi) dan Cabang Operasional untuk Kebutuhan Stok Internal Cabang.');
+        return;
+      }
+    } else {
+      if (!clientUserId) {
+        setErrorMsg('Pilih Nama User dari Master Database User, atau aktifkan "Kebutuhan Stok Internal Cabang".');
+        return;
+      }
+      if (!provinceId || !branchId) {
+        setErrorMsg('Area User (Provinsi) dan Cabang Operasional wajib ditentukan.');
+        return;
+      }
+      if (!manualSiteName.trim()) {
+        setErrorMsg('Nama Site / Lokasi Penempatan wajib diisi.');
+        return;
+      }
+      if (!positionTitle.trim() && !positionId) {
+        setErrorMsg('Master Posisi / Judul Lowongan wajib diisi.');
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
-      const cleanSiteName = manualSiteName.trim();
-      const cleanTitle = positionTitle.trim();
+      const selectedBranchObj = branches.find((b) => b.id === branchId);
+      const selectedPosObj = positions.find((p) => p.id === positionId);
+      const resolvedPositionId = positionId || positions[0]?.id || null;
+      const cleanTitle = isInternalBuffer
+        ? selectedPosObj?.title || positionTitle.trim()
+        : positionTitle.trim() || selectedPosObj?.title || 'Personel Operasional';
+      const cleanSiteName = isInternalBuffer ? null : manualSiteName.trim();
+
       const finalJoCode = jobOrderCode.trim() || generateNextJoCode();
       const finalVacCode = vacancyCode.trim() || generateNextVacCode();
-      const resolvedPositionId = positionId || positions[0]?.id || null;
 
-      // 1. Integrasi Balik ke Master User jika Area User belum terisi
-      if (selectedUserObj && !selectedUserObj.province_id) {
-        await supabase
-          .from('client_users')
-          .update({ province_id: provinceId, branch_id: branchId })
-          .eq('id', clientUserId);
-      }
-
-      // 2. Integrasi Dua Arah ke client_sites: Cek apakah Site sudah ada untuk User ini; jika belum, auto-insert
       let resolvedSiteId: string | null = null;
-      const existingSite = clientSites.find(
-        (s) =>
-          s.client_user_id === clientUserId &&
-          s.site_name.trim().toLowerCase() === cleanSiteName.toLowerCase()
-      );
 
-      if (existingSite) {
-        resolvedSiteId = existingSite.id;
-      } else {
-        const { data: createdSite, error: siteErr } = await supabase
-          .from('client_sites')
-          .insert({
-            client_user_id: clientUserId,
-            province_id: provinceId,
-            branch_id: branchId,
-            site_name: cleanSiteName,
-          })
-          .select('id')
-          .single();
+      if (!isInternalBuffer && clientUserId && cleanSiteName) {
+        if (selectedUserObj && !selectedUserObj.province_id) {
+          await supabase
+            .from('client_users')
+            .update({ province_id: provinceId, branch_id: branchId })
+            .eq('id', clientUserId);
+        }
 
-        if (siteErr) throw siteErr;
-        resolvedSiteId = createdSite?.id || null;
+        const existingSite = clientSites.find(
+          (s) =>
+            s.client_user_id === clientUserId &&
+            s.site_name.trim().toLowerCase() === cleanSiteName.toLowerCase()
+        );
+
+        if (existingSite) {
+          resolvedSiteId = existingSite.id;
+        } else {
+          const { data: createdSite, error: siteErr } = await supabase
+            .from('client_sites')
+            .insert({
+              client_user_id: clientUserId,
+              province_id: provinceId,
+              branch_id: branchId,
+              site_name: cleanSiteName,
+            })
+            .select('id')
+            .single();
+
+          if (siteErr) throw siteErr;
+          resolvedSiteId = createdSite?.id || null;
+        }
       }
 
-      // 3. Simpan / Update Job Order
       const joPayload = {
         job_order_code: finalJoCode,
+        position_id: resolvedPositionId,
         position_title: cleanTitle,
         quota_needed: Number(quotaNeeded) || 1,
         status: jobOrderStatus,
         province_id: provinceId,
         branch_id: branchId,
-        client_user_id: clientUserId,
-        client_site_id: resolvedSiteId,
+        client_user_id: isInternalBuffer ? null : clientUserId,
+        client_site_id: isInternalBuffer ? null : resolvedSiteId,
         vacancy_code: publishVacancyNow ? finalVacCode : null,
         salary_range: salaryRange.trim() || null,
       };
@@ -511,7 +571,6 @@ export default function JobOrderReservationModule({
         savedJoId = createdJo?.id || null;
       }
 
-      // 4. Terbitkan / Sinkronkan ke Daftar Lowongan Kerja (job_vacancies -> Portal Pelamar)
       if (publishVacancyNow && resolvedPositionId) {
         const vacStatus =
           jobOrderStatus === 'CLOSED' || jobOrderStatus === 'FULFILLED' ? 'CLOSED' : 'OPEN';
@@ -527,8 +586,8 @@ export default function JobOrderReservationModule({
           salary_range: salaryRange.trim() || 'Rp 4.800.000 - Rp 5.500.000',
           status: vacStatus,
           job_order_id: savedJoId,
-          client_user_id: clientUserId,
-          client_site_id: resolvedSiteId,
+          client_user_id: isInternalBuffer ? null : clientUserId,
+          client_site_id: isInternalBuffer ? null : resolvedSiteId,
           site_name: cleanSiteName,
         };
 
@@ -559,10 +618,14 @@ export default function JobOrderReservationModule({
         }
       }
 
+      const targetLabel = isInternalBuffer
+        ? `Stok Internal ${selectedBranchObj?.name || 'Cabang'} (${cleanTitle})`
+        : `${selectedUserObj?.user_name} — Site ${cleanSiteName}`;
+
       setSuccessMsg(
         publishVacancyNow
-          ? `Job Order (${finalJoCode}) & Lowongan Kerja (${finalVacCode}) untuk ${selectedUserObj?.user_name} di Site "${cleanSiteName}" berhasil diterbitkan dan tersinkron ke Database User serta Portal Pelamar!`
-          : `Job Order (${finalJoCode}) untuk ${selectedUserObj?.user_name} di Site "${cleanSiteName}" berhasil disimpan.`
+          ? `Job Order (${finalJoCode}) & Lowongan Kerja (${finalVacCode}) untuk ${targetLabel} berhasil diterbitkan dan tersinkron otomatis ke Screening Pelamar & Portal Pelamar!`
+          : `Job Order (${finalJoCode}) untuk ${targetLabel} berhasil disimpan.`
       );
 
       resetJobOrderForm();
@@ -579,54 +642,63 @@ export default function JobOrderReservationModule({
   };
 
   const handleEditJobOrder = (jo: JobOrderRecord) => {
-    setEditingJobOrderId(jo.id);
-    setClientUserId(jo.client_user_id || '');
-    setProvinceId(jo.province_id || '');
-    setBranchId(jo.branch_id || '');
-    setManualSiteName(jo.client_sites?.site_name || '');
-    setPositionTitle(jo.position_title || '');
-    setQuotaNeeded(jo.quota_needed || 1);
-    setSalaryRange(jo.salary_range || 'Rp 4.800.000 - Rp 5.500.000');
-    setJobOrderCode(jo.job_order_code || '');
-    setVacancyCode(jo.vacancy_code || '');
-    setJobOrderStatus(jo.status || 'OPEN');
-
+    const internalMode = !jo.client_user_id;
     const linkedVac = vacancies.find(
       (v) => v.job_order_id === jo.id || (jo.vacancy_code && v.code === jo.vacancy_code)
     );
+
+    setEditingJobOrderId(jo.id);
     setEditingVacancyId(linkedVac?.id || null);
-    if (linkedVac?.position_id) setPositionId(linkedVac.position_id);
+    setIsInternalBuffer(internalMode);
+    setClientUserId(jo.client_user_id || '');
+    setProvinceId(jo.province_id || linkedVac?.province_id || '');
+    setBranchId(jo.branch_id || linkedVac?.branch_id || '');
+    setManualSiteName(internalMode ? '' : jo.client_sites?.site_name || linkedVac?.site_name || '');
+    setPositionId(jo.position_id || linkedVac?.position_id || '');
+    setPositionTitle(jo.position_title || linkedVac?.title || '');
+    setQuotaNeeded(jo.quota_needed || linkedVac?.quota || 1);
+    setSalaryRange(jo.salary_range || linkedVac?.salary_range || 'Rp 4.800.000 - Rp 5.500.000');
+    setJobOrderCode(jo.job_order_code || '');
+    setVacancyCode(jo.vacancy_code || linkedVac?.code || '');
+    setJobOrderStatus(jo.status || 'OPEN');
     setPublishVacancyNow(Boolean(linkedVac || jo.vacancy_code));
     setActiveTab('job_orders');
   };
 
+  const handleToggleVacancyStatusFromJo = async (jo: JobOrderRecord) => {
+    const linkedVac = vacancies.find(
+      (v) => v.job_order_id === jo.id || (jo.vacancy_code && v.code === jo.vacancy_code)
+    );
+    if (!linkedVac) return;
+
+    const nextVacStatus = linkedVac.status === 'OPEN' ? 'CLOSED' : 'OPEN';
+    const nextJoStatus = nextVacStatus === 'CLOSED' ? 'CLOSED' : 'OPEN';
+
+    await Promise.all([
+      supabase.from('job_vacancies').update({ status: nextVacStatus }).eq('id', linkedVac.id),
+      supabase.from('job_orders').update({ status: nextJoStatus }).eq('id', jo.id),
+    ]);
+
+    setSuccessMsg(
+      `Status Lowongan ${linkedVac.code} & Job Order ${jo.job_order_code} diperbarui menjadi ${nextVacStatus}.`
+    );
+    await fetchAllData();
+  };
+
   const handleDeleteJobOrder = async (id: string) => {
-    if (!window.confirm('Hapus Job Order ini beserta tautan lowongannya?')) return;
+    if (!window.confirm('Hapus Job Order ini beserta lowongan yang tertaut?')) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       await supabase.from('job_vacancies').delete().eq('job_order_id', id);
       const { error } = await supabase.from('job_orders').delete().eq('id', id);
       if (error) throw error;
-      setSuccessMsg('Job Order berhasil dihapus.');
+      setSuccessMsg('Job Order & lowongan tertaut berhasil dihapus.');
       await fetchAllData();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Gagal menghapus Job Order.';
       setErrorMsg(message);
     }
-  };
-
-  const handleToggleVacancyStatus = async (vac: JobVacancyRecord) => {
-    const nextStatus = vac.status === 'OPEN' ? 'CLOSED' : 'OPEN';
-    await supabase.from('job_vacancies').update({ status: nextStatus }).eq('id', vac.id);
-    if (vac.job_order_id) {
-      await supabase
-        .from('job_orders')
-        .update({ status: nextStatus === 'CLOSED' ? 'CLOSED' : 'OPEN' })
-        .eq('id', vac.job_order_id);
-    }
-    setSuccessMsg(`Status lowongan ${vac.code} diubah menjadi ${nextStatus}.`);
-    await fetchAllData();
   };
 
   const handleSaveReservation = async (e: React.FormEvent) => {
@@ -659,7 +731,6 @@ export default function JobOrderReservationModule({
         const { error } = await supabase.from('job_order_reservations').insert(payload);
         if (error) throw error;
 
-        // Sinkronisasi dua arah: tandai readiness kandidat menjadi RESERVED di Talent Pool
         if (['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED'].includes(reservationStatus)) {
           await supabase
             .from('candidates')
@@ -715,7 +786,12 @@ export default function JobOrderReservationModule({
     }
   };
 
-  // Urutkan kandidat siap pakai berdasarkan cabang JO yang dipilih, KTA aktif, dan skor Samapta
+  const getApplicantCountForVacancyCode = (vCodeRaw?: string | null): number => {
+    const target = String(vCodeRaw || '').trim().toUpperCase();
+    if (!target) return 0;
+    return applicantCodesList.filter((item) => item.codes.includes(target)).length;
+  };
+
   const activeSelectedJo = jobOrders.find((j) => j.id === selectedJobOrderId) || null;
   const prioritizedCandidates = [...candidates].sort((a, b) => {
     const aBranchMatch = activeSelectedJo?.branch_id && a.branch_id === activeSelectedJo.branch_id ? 1 : 0;
@@ -726,41 +802,35 @@ export default function JobOrderReservationModule({
   });
 
   const filteredJobOrders = jobOrders.filter((jo) => {
+    const isInternal = !jo.client_user_id;
+    if (schemeFilter === 'CLIENT' && isInternal) return false;
+    if (schemeFilter === 'INTERNAL' && !isInternal) return false;
+
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     return (
       (jo.job_order_code || '').toLowerCase().includes(q) ||
       (jo.vacancy_code || '').toLowerCase().includes(q) ||
       (jo.position_title || '').toLowerCase().includes(q) ||
+      (jo.positions?.title || '').toLowerCase().includes(q) ||
       (jo.client_users?.user_code || '').toLowerCase().includes(q) ||
       (jo.client_users?.user_name || '').toLowerCase().includes(q) ||
       (jo.client_sites?.site_name || '').toLowerCase().includes(q) ||
+      (jo.provinces?.name || '').toLowerCase().includes(q) ||
       (jo.branches?.name || '').toLowerCase().includes(q)
-    );
-  });
-
-  const filteredVacancies = vacancies.filter((v) => {
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return true;
-    return (
-      (v.code || '').toLowerCase().includes(q) ||
-      (v.title || '').toLowerCase().includes(q) ||
-      (v.client_users?.user_name || '').toLowerCase().includes(q) ||
-      (v.client_sites?.site_name || v.site_name || '').toLowerCase().includes(q) ||
-      (v.branches?.name || '').toLowerCase().includes(q)
     );
   });
 
   return (
     <div className="space-y-6">
-      {/* Header & Navigasi Sub-Modul Terpadu */}
+      {/* Header & Navigasi Sub-Modul Terpadu (Tanpa Tabel Duplikat) */}
       <div className="flex flex-col gap-4 rounded-2xl border border-amber-200/70 bg-amber-50/60 p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-lg font-extrabold text-[#3B261D]">
-            Job Order, Reservasi &amp; Daftar Lowongan Kerja (Terpadu)
+            Job Order, Reservasi &amp; Lowongan Kerja (Terpadu)
           </h2>
           <p className="text-xs text-stone-600">
-            Alur satu pintu dari <strong>Master Database User</strong> &amp; <strong>Area Cabang</strong> $\rightarrow$ terbitkan <strong>Lowongan Kerja</strong> &amp; <strong>Reservasi Kandidat</strong> secara otomatis.
+            Satu sumber data terpadu untuk <strong>Kebutuhan Klien (Database User)</strong> dan <strong>Kebutuhan Stok Internal Cabang</strong> yang tersinkron langsung ke <strong>Screening Pelamar</strong> &amp; <strong>Portal Pelamar</strong>.
           </p>
         </div>
 
@@ -775,20 +845,7 @@ export default function JobOrderReservationModule({
             }`}
           >
             <Briefcase className="h-4 w-4" />
-            Job Order &amp; Buat Lowongan ({jobOrders.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('vacancies')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-              activeTab === 'vacancies'
-                ? 'bg-emerald-700 text-white shadow-sm'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-emerald-50'
-            }`}
-          >
-            <Megaphone className="h-4 w-4" />
-            Daftar Lowongan Kerja ({vacancies.length})
+            Job Order &amp; Lowongan ({jobOrders.length})
           </button>
 
           <button
@@ -803,6 +860,17 @@ export default function JobOrderReservationModule({
             <UserCheck className="h-4 w-4" />
             Reservasi Talent Pool ({reservations.length})
           </button>
+
+          {onNavigateToModule && (
+            <button
+              type="button"
+              onClick={() => onNavigateToModule('screening')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            >
+              Monitoring Screening Pelamar
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -823,7 +891,6 @@ export default function JobOrderReservationModule({
 
       {activeTab === 'job_orders' && (
         <div className="space-y-6">
-          {/* Form Terpadu: Pilih Nama User (Master) -> Auto Kode & Area -> Input Manual Site -> Terbitkan JO & Lowongan */}
           <form
             onSubmit={handleSaveUnifiedJobOrderAndVacancy}
             className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
@@ -833,24 +900,38 @@ export default function JobOrderReservationModule({
                 <h3 className="text-base font-extrabold text-[#3B261D]">
                   {editingJobOrderId
                     ? 'Edit Job Order & Lowongan Kerja'
-                    : 'Buat Job Order & Terbitkan Info Lowongan Kerja'}
+                    : 'Buat Job Order & Terbitkan Lowongan Kerja'}
                 </h3>
                 <p className="text-xs text-stone-500">
-                  Pilih <strong>Nama User</strong> terlebih dahulu untuk menarik otomatis <strong>Kode User</strong> dan <strong>Area User</strong>.
+                  {isInternalBuffer
+                    ? 'Mode Stok Internal Cabang: hanya mengikat pada Master Posisi / Jabatan, Area (Provinsi), dan Cabang Operasional.'
+                    : 'Mode Kebutuhan Klien: pilih Nama User (Database User), lalu tentukan Site Penempatan & Posisi.'}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                {onNavigateToModule && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={isInternalBuffer}
+                    onChange={(e) => handleToggleInternalBuffer(e.target.checked)}
+                    className="h-4 w-4 accent-amber-600"
+                  />
+                  <Layers className="h-3.5 w-3.5 text-amber-700" />
+                  <span>Kebutuhan Stok Internal Cabang</span>
+                </label>
+
+                {onNavigateToModule && !isInternalBuffer && (
                   <button
                     type="button"
                     onClick={() => onNavigateToModule('client-users')}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#B87A68]/40 bg-[#FDF8F3] px-3 py-1.5 text-xs font-bold text-[#3B261D] hover:bg-[#FAF0E6]"
                   >
                     <Building2 className="h-3.5 w-3.5 text-[#B87A68]" />
-                    Kelola Master User
+                    Master User
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
                 )}
+
                 {editingJobOrderId && (
                   <button
                     type="button"
@@ -863,140 +944,210 @@ export default function JobOrderReservationModule({
               </div>
             </div>
 
-            {/* Tahap 1: Pemilihan Master Data User (Otomatisasi Kode & Area) */}
-            <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#B87A68]/25 bg-[#FDF8F3] p-4 md:grid-cols-12">
-              <div className="md:col-span-5">
-                <label className="mb-1 block text-xs font-extrabold text-[#3B261D]">
-                  1. Pilih Nama User (Master Database User) *
-                </label>
-                <select
-                  required
-                  value={clientUserId}
-                  onChange={(e) => handleSelectClientUser(e.target.value)}
-                  className="w-full rounded-xl border border-[#B87A68]/50 bg-white px-3 py-2 text-sm font-semibold text-stone-900 focus:border-[#3B261D] focus:outline-none"
-                >
-                  <option value="">-- Wajib Pilih Nama User --</option>
-                  {clientUsers.map((cu) => (
-                    <option key={cu.id} value={cu.id}>
-                      {cu.user_name} ({cu.user_code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {isInternalBuffer ? (
+              /* MODE 1: KEBUTUHAN STOK INTERNAL CABANG (Hanya 3 Pengikat Utama: Master Posisi, Area Provinsi, Cabang Operasional) */
+              <div className="grid grid-cols-1 gap-4 rounded-xl border border-amber-300/70 bg-amber-50/40 p-4 md:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-extrabold text-[#3B261D]">
+                    1. Master Posisi / Jabatan *
+                  </label>
+                  <select
+                    required
+                    value={positionId}
+                    onChange={(e) => handleSelectPosition(e.target.value)}
+                    className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-stone-900 focus:border-[#3B261D] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Master Posisi / Jabatan --</option>
+                    {positions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-stone-600">
-                  Kode User (Otomatis)
-                </label>
-                <input
-                  type="text"
-                  readOnly
-                  value={selectedUserObj?.user_code || '-'}
-                  className="w-full rounded-xl border border-stone-200 bg-stone-100 px-3 py-2 font-mono text-sm font-extrabold text-[#3B261D]"
-                />
-              </div>
+                <div>
+                  <label className="mb-1 block text-xs font-extrabold text-[#3B261D]">
+                    2. Area (Provinsi) *
+                  </label>
+                  <select
+                    required
+                    value={provinceId}
+                    onChange={(e) => {
+                      setProvinceId(e.target.value);
+                      setBranchId('');
+                    }}
+                    className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-stone-900 focus:border-[#3B261D] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Area (Provinsi) --</option>
+                    {provinces.map((prov) => (
+                      <option key={prov.id} value={prov.id}>
+                        {prov.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-stone-600">
-                  Area User (Provinsi) *
-                </label>
-                <select
-                  required
-                  value={provinceId}
-                  onChange={(e) => {
-                    setProvinceId(e.target.value);
-                    setBranchId('');
-                  }}
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="">-- Area User --</option>
-                  {provinces.map((prov) => (
-                    <option key={prov.id} value={prov.id}>
-                      {prov.name}
-                    </option>
-                  ))}
-                </select>
+                <div>
+                  <label className="mb-1 block text-xs font-extrabold text-[#3B261D]">
+                    3. Cabang Operasional *
+                  </label>
+                  <select
+                    required
+                    value={branchId}
+                    onChange={(e) => setBranchId(e.target.value)}
+                    className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-stone-900 focus:border-[#3B261D] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Cabang Operasional --</option>
+                    {filteredBranches.map((br) => (
+                      <option key={br.id} value={br.id}>
+                        {br.code ? `[${br.code}] ${br.name}` : br.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+            ) : (
+              /* MODE 2: KEBUTUHAN KLIEN / USER (Master Database User + Site + Posisi) */
+              <>
+                <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#B87A68]/25 bg-[#FDF8F3] p-4 md:grid-cols-12">
+                  <div className="md:col-span-5">
+                    <label className="mb-1 block text-xs font-extrabold text-[#3B261D]">
+                      1. Pilih Nama User (Master Database User) *
+                    </label>
+                    <select
+                      required
+                      value={clientUserId}
+                      onChange={(e) => handleSelectClientUser(e.target.value)}
+                      className="w-full rounded-xl border border-[#B87A68]/50 bg-white px-3 py-2 text-sm font-semibold text-stone-900 focus:border-[#3B261D] focus:outline-none"
+                    >
+                      <option value="">-- Wajib Pilih Nama User --</option>
+                      {clientUsers.map((cu) => (
+                        <option key={cu.id} value={cu.id}>
+                          {cu.user_name} ({cu.user_code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="md:col-span-3">
-                <label className="mb-1 block text-xs font-bold text-stone-600">
-                  Cabang Operasional *
-                </label>
-                <select
-                  required
-                  value={branchId}
-                  onChange={(e) => setBranchId(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="">-- Pilih Cabang --</option>
-                  {filteredBranches.map((br) => (
-                    <option key={br.id} value={br.id}>
-                      {br.code ? `[${br.code}] ${br.name}` : br.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+                  <div className="md:col-span-2">
+                    <label className="mb-1 block text-xs font-bold text-stone-600">
+                      Kode User
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={selectedUserObj?.user_code || '-'}
+                      className="w-full rounded-xl border border-stone-200 bg-stone-100 px-3 py-2 font-mono text-sm font-extrabold text-[#3B261D]"
+                    />
+                  </div>
 
-            {/* Tahap 2: Input Manual Site Penempatan & Spesifikasi Lowongan / JO */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-              <div className="lg:col-span-2">
-                <label className="mb-1 block text-xs font-extrabold text-stone-700">
-                  2. Site / Lokasi Penempatan (Input Manual / Pilih Terdaftar) *
-                </label>
-                <input
-                  type="text"
-                  list="user-sites-datalist"
-                  required
-                  disabled={!clientUserId}
-                  value={manualSiteName}
-                  onChange={(e) => setManualSiteName(e.target.value)}
-                  placeholder={
-                    clientUserId
-                      ? 'Ketik nama Site penempatan (otomatis tersimpan ke Database User)...'
-                      : 'Pilih Nama User terlebih dahulu'
-                  }
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900 disabled:bg-stone-100"
-                />
-                <datalist id="user-sites-datalist">
-                  {userExistingSites.map((s) => (
-                    <option key={s.id} value={s.site_name} />
-                  ))}
-                </datalist>
-              </div>
+                  <div className="md:col-span-2">
+                    <label className="mb-1 block text-xs font-bold text-stone-600">
+                      Area User (Provinsi) *
+                    </label>
+                    <select
+                      required
+                      value={provinceId}
+                      onChange={(e) => {
+                        setProvinceId(e.target.value);
+                        setBranchId('');
+                      }}
+                      className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="">-- Area User --</option>
+                      {provinces.map((prov) => (
+                        <option key={prov.id} value={prov.id}>
+                          {prov.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-stone-600">
-                  Master Posisi / Jabatan *
-                </label>
-                <select
-                  value={positionId}
-                  onChange={(e) => handleSelectPosition(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
-                >
-                  <option value="">-- Pilih Posisi --</option>
-                  {positions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-xs font-bold text-stone-600">
+                      Cabang Operasional *
+                    </label>
+                    <select
+                      required
+                      value={branchId}
+                      onChange={(e) => setBranchId(e.target.value)}
+                      className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="">-- Pilih Cabang --</option>
+                      {filteredBranches.map((br) => (
+                        <option key={br.id} value={br.id}>
+                          {br.code ? `[${br.code}] ${br.name}` : br.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-stone-600">
-                  Judul Lowongan / Kebutuhan *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={positionTitle}
-                  onChange={(e) => setPositionTitle(e.target.value)}
-                  placeholder="Contoh: Satpam Gada Pratama"
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900"
-                />
-              </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                  <div className="lg:col-span-2">
+                    <label className="mb-1 block text-xs font-extrabold text-stone-700">
+                      2. Site / Lokasi Penempatan (Input Manual / Pilih Terdaftar) *
+                    </label>
+                    <input
+                      type="text"
+                      list="user-sites-datalist"
+                      required
+                      disabled={!clientUserId}
+                      value={manualSiteName}
+                      onChange={(e) => setManualSiteName(e.target.value)}
+                      placeholder={
+                        clientUserId
+                          ? 'Ketik nama Site penempatan (otomatis tersimpan ke Database User)...'
+                          : 'Pilih Nama User terlebih dahulu'
+                      }
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900 disabled:bg-stone-100"
+                    />
+                    <datalist id="user-sites-datalist">
+                      {userExistingSites.map((s) => (
+                        <option key={s.id} value={s.site_name} />
+                      ))}
+                    </datalist>
+                  </div>
 
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-stone-600">
+                      Master Posisi / Jabatan *
+                    </label>
+                    <select
+                      required
+                      value={positionId}
+                      onChange={(e) => handleSelectPosition(e.target.value)}
+                      className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                    >
+                      <option value="">-- Pilih Posisi --</option>
+                      {positions.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-stone-600">
+                      Judul Lowongan / Kebutuhan *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={positionTitle}
+                      onChange={(e) => setPositionTitle(e.target.value)}
+                      placeholder="Contoh: Satpam Gada Pratama"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-stone-900"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Parameter Kuota, Gaji, Kode & Status (Berlaku untuk Kedua Skema) */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-bold text-stone-600">
                   Kebutuhan Kuota (Personel) *
@@ -1064,13 +1215,13 @@ export default function JobOrderReservationModule({
                 />
                 <Globe className="h-4 w-4 text-emerald-600" />
                 <span>
-                  Terbitkan langsung ke Daftar Lowongan Kerja &amp; Portal Pelamar (Kode Lowongan otomatis)
+                  Terbitkan langsung ke Screening Pelamar &amp; Halaman Portal Pelamar
                 </span>
               </label>
 
               <button
                 type="submit"
-                disabled={submitting || !clientUserId}
+                disabled={submitting || (!isInternalBuffer && !clientUserId)}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#3B261D] px-5 py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#523629] disabled:opacity-50"
               >
                 <Plus className="h-4 w-4 text-[#E2A97E]" />
@@ -1085,21 +1236,37 @@ export default function JobOrderReservationModule({
             </div>
           </form>
 
-          {/* Tabel Job Order Terintegrasi */}
+          {/* Satu Tabel Terpadu: Daftar Job Order & Lowongan Kerja (Sinkron 100% dengan Screening Pelamar) */}
           <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
-              <h3 className="text-sm font-extrabold text-[#3B261D]">
-                Daftar Job Order &amp; Tautan Lowongan Kerja ({filteredJobOrders.length})
-              </h3>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari Kode JO / Lowongan / User / Site..."
-                  className="w-64 rounded-xl border border-stone-300 py-1.5 pl-9 pr-3 text-xs text-stone-900"
-                />
+              <div>
+                <h3 className="text-sm font-extrabold text-[#3B261D]">
+                  Daftar Job Order &amp; Lowongan Kerja Terpadu ({filteredJobOrders.length})
+                </h3>
+                <p className="text-xs text-stone-500">
+                  Data di bawah ini tersinkron 1-banding-1 dengan <strong>Panel Monitoring Lowongan</strong> di modul <strong>Screening Pelamar</strong>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={schemeFilter}
+                  onChange={(e) => setSchemeFilter(e.target.value as 'ALL' | 'CLIENT' | 'INTERNAL')}
+                  className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800"
+                >
+                  <option value="ALL">Semua Skema ({jobOrders.length})</option>
+                  <option value="CLIENT">Kebutuhan Klien / User</option>
+                  <option value="INTERNAL">Kebutuhan Stok Internal Cabang</option>
+                </select>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari Kode JO / VAC / Posisi / Cabang..."
+                    className="w-64 rounded-xl border border-stone-300 py-1.5 pl-9 pr-3 text-xs text-stone-900"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1108,10 +1275,10 @@ export default function JobOrderReservationModule({
                 <thead className="bg-[#3B261D] text-left text-xs font-semibold uppercase text-stone-100">
                   <tr>
                     <th className="px-4 py-3">Kode JO &amp; Lowongan</th>
-                    <th className="px-4 py-3">User (Master) &amp; Site</th>
-                    <th className="px-4 py-3">Posisi / Jabatan</th>
-                    <th className="px-4 py-3">Area &amp; Cabang</th>
-                    <th className="px-4 py-3 text-center">Pemenuhan Kuota</th>
+                    <th className="px-4 py-3">Skema Kebutuhan / User</th>
+                    <th className="px-4 py-3">Master Posisi / Jabatan</th>
+                    <th className="px-4 py-3">Area (Provinsi) &amp; Cabang</th>
+                    <th className="px-4 py-3">Kuota &amp; Pelamar Masuk</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Aksi</th>
                   </tr>
@@ -1120,73 +1287,120 @@ export default function JobOrderReservationModule({
                   {loading ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-stone-500">
-                        Memuat data Job Order terintegrasi...
+                        Memuat data terpadu...
                       </td>
                     </tr>
                   ) : filteredJobOrders.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-stone-500">
-                        Belum ada data Job Order.
+                        Belum ada data Job Order / Lowongan Kerja.
                       </td>
                     </tr>
                   ) : (
                     filteredJobOrders.map((jo) => {
+                      const linkedVac = vacancies.find(
+                        (v) => v.job_order_id === jo.id || (jo.vacancy_code && v.code === jo.vacancy_code)
+                      );
+                      const vCode = String(linkedVac?.code || jo.vacancy_code || '').trim().toUpperCase();
+                      const quotaNum = Math.max(1, Number(jo.quota_needed || linkedVac?.quota || 1));
+                      const applicantsMatched = getApplicantCountForVacancyCode(vCode);
                       const reservedForJo = reservations.filter(
                         (r) =>
                           r.job_order_id === jo.id &&
                           ['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED'].includes(r.status)
                       ).length;
                       const fulfilled = Math.max(Number(jo.fulfilled_count || 0), reservedForJo);
+                      const pct = Math.round((applicantsMatched / quotaNum) * 100);
+                      const barPct = Math.min(100, Math.max(0, pct));
+                      const portalStatus = linkedVac?.status || (jo.status === 'CLOSED' ? 'CLOSED' : 'OPEN');
 
                       return (
                         <tr key={jo.id} className="hover:bg-amber-50/40">
                           <td className="px-4 py-3">
                             <div className="font-mono text-xs font-extrabold text-[#3B261D]">
-                              {jo.job_order_code}
+                              {jo.job_order_code || '-'}
                             </div>
-                            {jo.vacancy_code ? (
-                              <span className="mt-1 inline-block rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 border border-emerald-200">
-                                {jo.vacancy_code}
+                            {vCode ? (
+                              <span className="mt-1 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800">
+                                {vCode}
                               </span>
                             ) : (
-                              <span className="text-[11px] text-stone-400">Belum terbit lowongan</span>
+                              <span className="text-[11px] text-stone-400">Draft Internal</span>
                             )}
                           </td>
                           <td className="px-4 py-3 text-stone-600">
-                            <div className="font-bold text-stone-900">
-                              {jo.client_users?.user_code ? `[${jo.client_users.user_code}] ` : ''}
-                              {jo.client_users?.user_name || '-'}
-                            </div>
-                            <div className="text-xs font-medium text-[#B87A68]">
-                              Site: {jo.client_sites?.site_name || '-'}
-                            </div>
+                            {jo.client_users?.user_name ? (
+                              <>
+                                <div className="font-bold text-stone-900">
+                                  {jo.client_users.user_code ? `[${jo.client_users.user_code}] ` : ''}
+                                  {jo.client_users.user_name}
+                                </div>
+                                <div className="text-xs font-medium text-[#B87A68]">
+                                  Site: {jo.client_sites?.site_name || '-'}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
+                                Kebutuhan Stok Internal Cabang
+                              </span>
+                            )}
                           </td>
-                          <td className="px-4 py-3 font-medium text-stone-800">
-                            {jo.position_title}
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-stone-900">
+                              {jo.position_title || jo.positions?.title || '-'}
+                            </div>
+                            {jo.positions?.title && jo.positions.title !== jo.position_title && (
+                              <div className="text-xs text-stone-500">{jo.positions.title}</div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-stone-600">
-                            <div className="font-medium text-stone-800">{jo.branches?.name || '-'}</div>
-                            <div className="text-xs text-stone-400">
+                            <div className="font-semibold text-stone-800">{jo.branches?.name || '-'}</div>
+                            <div className="text-xs text-stone-500">
                               {jo.provinces?.name || '-'}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-center">
-                            <span className="font-extrabold text-stone-900">
-                              {fulfilled} / {jo.quota_needed}
-                            </span>
+                          <td className="min-w-[165px] px-4 py-3">
+                            <div className="space-y-1">
+                              <div className="flex items-baseline justify-between text-xs">
+                                <span className="font-bold text-stone-900">
+                                  Kuota: {quotaNum}
+                                </span>
+                                <span className="font-bold text-emerald-700">{pct}%</span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                                <div
+                                  className="h-full rounded-full bg-emerald-600 transition-all"
+                                  style={{ width: `${barPct}%` }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] text-slate-600">
+                                <span>{applicantsMatched} / {quotaNum} Pelamar</span>
+                                <span>•</span>
+                                <span>{fulfilled} Reservasi</span>
+                              </div>
+                            </div>
                           </td>
                           <td className="px-4 py-3">
-                            <span
-                              className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                                jo.status === 'FULFILLED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : jo.status === 'CLOSED'
-                                  ? 'bg-stone-200 text-stone-700'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {jo.status}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                  portalStatus === 'OPEN'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-stone-200 text-stone-700'
+                                }`}
+                              >
+                                {portalStatus}
+                              </span>
+                              {linkedVac && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleVacancyStatusFromJo(jo)}
+                                  className="text-[11px] font-semibold text-blue-600 hover:underline"
+                                >
+                                  {portalStatus === 'OPEN' ? 'Tutup Lowongan' : 'Buka Kembali'}
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1">
@@ -1230,116 +1444,8 @@ export default function JobOrderReservationModule({
         </div>
       )}
 
-      {activeTab === 'vacancies' && (
-        <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
-            <div>
-              <h3 className="text-sm font-extrabold text-[#3B261D]">
-                Daftar Lowongan Kerja Terpublikasi ({filteredVacancies.length})
-              </h3>
-              <p className="text-xs text-stone-500">
-                Terhubung langsung dengan Master User, Job Order, Screening Pelamar &amp; Halaman Portal Pelamar.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {onNavigateToModule && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateToModule('screening')}
-                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                >
-                  Buka Screening Pelamar
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveTab('job_orders')}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#3B261D] px-3 py-1.5 text-xs font-bold text-[#E2A97E]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Buat Lowongan Baru
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-stone-200 text-sm">
-              <thead className="bg-[#3B261D] text-left text-xs font-semibold uppercase text-stone-100">
-                <tr>
-                  <th className="px-4 py-3">Kode Lowongan</th>
-                  <th className="px-4 py-3">Judul Lowongan</th>
-                  <th className="px-4 py-3">User &amp; Site Penempatan</th>
-                  <th className="px-4 py-3">Area &amp; Cabang</th>
-                  <th className="px-4 py-3 text-center">Kuota</th>
-                  <th className="px-4 py-3">Status Portal</th>
-                  <th className="px-4 py-3 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100">
-                {filteredVacancies.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-stone-500">
-                      Belum ada lowongan kerja yang diterbitkan.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredVacancies.map((v) => (
-                    <tr key={v.id} className="hover:bg-emerald-50/30">
-                      <td className="px-4 py-3 font-mono text-xs font-extrabold text-[#3B261D]">
-                        {v.code}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-stone-900">{v.title}</div>
-                        <div className="text-xs text-stone-500">{v.salary_range || '-'}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-stone-800">
-                          {v.client_users?.user_name || 'Internal PT BII'}
-                        </div>
-                        <div className="text-xs text-[#B87A68]">
-                          Site: {v.client_sites?.site_name || v.site_name || '-'}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        <div className="font-semibold text-stone-800">{v.branches?.name || '-'}</div>
-                        <div className="text-stone-500">{v.provinces?.name || '-'}</div>
-                      </td>
-                      <td className="px-4 py-3 text-center font-extrabold text-stone-900">
-                        {v.quota}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            v.status === 'OPEN'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-stone-200 text-stone-700'
-                          }`}
-                        >
-                          {v.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleVacancyStatus(v)}
-                          className="rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-bold text-stone-700 hover:bg-stone-100"
-                        >
-                          {v.status === 'OPEN' ? 'Tutup Lowongan' : 'Buka Kembali'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {activeTab === 'reservations' && (
         <div className="space-y-6">
-          {/* Form Reservasi Kandidat (Prioritas KTA Aktif & Nilai Samapta) */}
           <form
             onSubmit={handleSaveReservation}
             className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
@@ -1380,7 +1486,7 @@ export default function JobOrderReservationModule({
                   <option value="">-- Pilih Job Order --</option>
                   {jobOrders.map((jo) => (
                     <option key={jo.id} value={jo.id}>
-                      {jo.job_order_code} - {jo.position_title} ({jo.client_users?.user_name || 'User'} · {jo.client_sites?.site_name || 'Site'})
+                      {jo.job_order_code} - {jo.position_title} ({jo.client_users?.user_name ? `${jo.client_users.user_name} • ${jo.client_sites?.site_name || 'Site'}` : `Stok Internal ${jo.branches?.name || 'Cabang'}`})
                     </option>
                   ))}
                 </select>
@@ -1463,7 +1569,7 @@ export default function JobOrderReservationModule({
                   <tr>
                     <th className="px-4 py-3">Kandidat</th>
                     <th className="px-4 py-3">Job Order</th>
-                    <th className="px-4 py-3">User &amp; Site</th>
+                    <th className="px-4 py-3">Skema / User &amp; Site</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Catatan</th>
                     <th className="px-4 py-3 text-right">Aksi</th>
@@ -1502,12 +1608,20 @@ export default function JobOrderReservationModule({
                           </div>
                         </td>
                         <td className="px-4 py-3 text-stone-600">
-                          <div className="font-medium text-stone-800">
-                            {resv.job_orders?.client_users?.user_name || '-'}
-                          </div>
-                          <div className="text-xs text-[#B87A68]">
-                            {resv.job_orders?.client_sites?.site_name || '-'}
-                          </div>
+                          {resv.job_orders?.client_users?.user_name ? (
+                            <>
+                              <div className="font-medium text-stone-800">
+                                {resv.job_orders.client_users.user_name}
+                              </div>
+                              <div className="text-xs text-[#B87A68]">
+                                {resv.job_orders.client_sites?.site_name || '-'}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800">
+                              Kebutuhan Stok Internal Cabang
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
