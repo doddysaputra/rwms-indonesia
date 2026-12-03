@@ -9,6 +9,7 @@ import {
   Building2,
   CheckCircle2,
   Edit3,
+  Filter,
   Globe,
   Layers,
   Plus,
@@ -59,11 +60,18 @@ interface CandidateOption {
   nip?: string | null;
   candidate_code?: string | null;
   full_name: string;
+  email?: string | null;
+  nik?: string | null;
   branch_id?: string | null;
   samapta_score?: number | null;
   status?: string | null;
   readiness_status?: string | null;
+  vacancy_code?: string | null;
+  vacancy_id?: string | null;
+  job_order_id?: string | null;
   hasKta?: boolean;
+  linkedVacancyCodes?: string[];
+  linkedVacancyIds?: string[];
 }
 
 interface JobOrderRecord {
@@ -115,6 +123,7 @@ interface ReservationRecord {
   created_at: string;
   job_orders?: {
     job_order_code?: string;
+    vacancy_code?: string | null;
     position_title?: string;
     client_users?: { user_code?: string; user_name?: string } | null;
     client_sites?: { site_name?: string } | null;
@@ -129,6 +138,14 @@ interface ReservationRecord {
 interface JobOrderReservationModuleProps {
   focusedUserId?: string | null;
   onNavigateToModule?: (tabKey: string, recordId?: string) => void;
+}
+
+function splitVacancyCodes(raw: unknown): string[] {
+  if (!raw) return [];
+  return String(raw)
+    .split(/[,;|]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
 }
 
 export default function JobOrderReservationModule({
@@ -182,6 +199,7 @@ export default function JobOrderReservationModule({
   const [editingReservationId, setEditingReservationId] = useState<string | null>(null);
   const [selectedJobOrderId, setSelectedJobOrderId] = useState<string>('');
   const [selectedCandidateId, setSelectedCandidateId] = useState<string>('');
+  const [allowCrossVacancyPool, setAllowCrossVacancyPool] = useState<boolean>(false);
   const [reservationStatus, setReservationStatus] = useState<string>('RESERVED');
   const [reservationNotes, setReservationNotes] = useState<string>('');
 
@@ -213,13 +231,8 @@ export default function JobOrderReservationModule({
           .select('id, client_user_id, province_id, branch_id, site_name')
           .order('site_name', { ascending: true }),
         supabase.from('positions').select('id, code, title, category').order('title', { ascending: true }),
-        supabase
-          .from('candidates')
-          .select('id, nip, candidate_code, full_name, email, nik, branch_id, samapta_score, status, readiness_status, vacancy_code')
-          .order('full_name', { ascending: true }),
-        supabase
-          .from('candidate_applications')
-          .select('id, candidate_id, applicant_email, applicant_nik, vacancy_code'),
+        supabase.from('candidates').select('*').order('full_name', { ascending: true }),
+        supabase.from('candidate_applications').select('*'),
         supabase.from('satpam_kta_records').select('candidate_id, status'),
         supabase
           .from('job_orders')
@@ -247,10 +260,7 @@ export default function JobOrderReservationModule({
           `
           )
           .order('created_at', { ascending: false }),
-        supabase
-          .from('job_vacancies')
-          .select('*')
-          .order('created_at', { ascending: false }),
+        supabase.from('job_vacancies').select('*').order('created_at', { ascending: false }),
         supabase
           .from('job_order_reservations')
           .select(
@@ -263,6 +273,7 @@ export default function JobOrderReservationModule({
             created_at,
             job_orders (
               job_order_code,
+              vacancy_code,
               position_title,
               client_users ( user_code, user_name ),
               client_sites!client_site_id( site_name )
@@ -280,6 +291,8 @@ export default function JobOrderReservationModule({
       const provList = (provRes.data || []) as ProvinceOption[];
       const brList = (branchRes.data || []) as BranchOption[];
       const cuList = (clientUserRes.data || []) as unknown as ClientUserOption[];
+      const rawCands = (candRes.data || []) as any[];
+      const rawApps = (candAppRes.data || []) as any[];
 
       setProvinces(provList);
       setBranches(brList);
@@ -293,24 +306,24 @@ export default function JobOrderReservationModule({
           .map((k) => String(k.candidate_id))
       );
 
-      // Kumpulkan pemetaan pelamar masuk per kode lowongan agar sinkron 100% dengan Screening Pelamar
+      // Kumpulkan pemetaan pelamar masuk per kode lowongan
       const appMap = new Map<string, Set<string>>();
       const addApplicantCode = (uniquePersonKey: string, rawCode: any) => {
         if (!uniquePersonKey || !rawCode) return;
         if (!appMap.has(uniquePersonKey)) appMap.set(uniquePersonKey, new Set<string>());
-        String(rawCode)
-          .split(/[,;|]+/)
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean)
-          .forEach((c) => appMap.get(uniquePersonKey)!.add(c));
+        splitVacancyCodes(rawCode).forEach((c) => appMap.get(uniquePersonKey)!.add(c));
       };
 
-      ((candRes.data || []) as any[]).forEach((c) => {
+      rawCands.forEach((c) => {
         const pKey = String(c.id || c.nik || c.email || c.full_name || '').trim().toLowerCase();
         addApplicantCode(pKey, c.vacancy_code);
       });
-      ((candAppRes.data || []) as any[]).forEach((a) => {
-        const pKey = String(a.candidate_id || a.applicant_nik || a.applicant_email || a.id || '').trim().toLowerCase();
+      rawApps.forEach((a) => {
+        const pKey = String(
+          a.candidate_id || a.applicant_nik || a.applicant_email || a.applicant_name || a.id || ''
+        )
+          .trim()
+          .toLowerCase();
         addApplicantCode(pKey, a.vacancy_code);
       });
 
@@ -320,13 +333,43 @@ export default function JobOrderReservationModule({
       });
       setApplicantCodesList(normalizedApplicants);
 
-      if (candRes.data) {
-        const enrichedCands = (candRes.data as CandidateOption[]).map((c) => ({
+      // Enrich setiap kandidat Talent Pool dengan seluruh kode lowongan & vacancy_id yang pernah dilamar
+      const enrichedCands: CandidateOption[] = rawCands.map((c) => {
+        const vacCodesSet = new Set<string>(splitVacancyCodes(c.vacancy_code));
+        const vacIdsSet = new Set<string>();
+        if (c.vacancy_id) vacIdsSet.add(String(c.vacancy_id));
+
+        const candIdStr = String(c.id || '').trim();
+        const candNikStr = String(c.nik || '').trim();
+        const candEmailStr = String(c.email || '').trim().toLowerCase();
+        const candNameStr = String(c.full_name || '').trim().toLowerCase();
+
+        rawApps.forEach((a) => {
+          const appCandId = String(a.candidate_id || '').trim();
+          const appNik = String(a.applicant_nik || '').trim();
+          const appEmail = String(a.applicant_email || '').trim().toLowerCase();
+          const appName = String(a.applicant_name || a.full_name || '').trim().toLowerCase();
+
+          const isSamePerson =
+            (candIdStr && appCandId && candIdStr === appCandId) ||
+            (candNikStr && appNik && candNikStr === appNik) ||
+            (candEmailStr && appEmail && candEmailStr === appEmail) ||
+            (candNameStr && appName && candNameStr === appName);
+
+          if (isSamePerson) {
+            splitVacancyCodes(a.vacancy_code).forEach((vc) => vacCodesSet.add(vc));
+            if (a.vacancy_id) vacIdsSet.add(String(a.vacancy_id));
+          }
+        });
+
+        return {
           ...c,
-          hasKta: ktaCandidateIds.has(String(c.id)),
-        }));
-        setCandidates(enrichedCands);
-      }
+          hasKta: ktaCandidateIds.has(candIdStr),
+          linkedVacancyCodes: Array.from(vacCodesSet),
+          linkedVacancyIds: Array.from(vacIdsSet),
+        };
+      });
+      setCandidates(enrichedCands);
 
       if (!joRes.error && joRes.data) {
         setJobOrders(joRes.data as unknown as JobOrderRecord[]);
@@ -454,6 +497,7 @@ export default function JobOrderReservationModule({
     setEditingReservationId(null);
     setSelectedJobOrderId('');
     setSelectedCandidateId('');
+    setAllowCrossVacancyPool(false);
     setReservationStatus('RESERVED');
     setReservationNotes('');
   };
@@ -701,6 +745,39 @@ export default function JobOrderReservationModule({
     }
   };
 
+  // Helper sinkronisasi dua arah kuota & status Job Order + Lowongan setelah perubahan reservasi
+  const syncJobOrderAndVacancyQuota = async (targetJoId: string) => {
+    const targetJo = jobOrders.find((j) => j.id === targetJoId);
+    if (!targetJo) return;
+
+    const { data: latestResvs } = await supabase
+      .from('job_order_reservations')
+      .select('id, status')
+      .eq('job_order_id', targetJoId);
+
+    const activeCount = (latestResvs || []).filter((r: any) =>
+      ['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED'].includes(String(r.status || '').toUpperCase())
+    ).length;
+
+    const quota = Math.max(1, Number(targetJo.quota_needed || 1));
+    const nextJoStatus =
+      activeCount >= quota ? 'FULFILLED' : activeCount > 0 ? 'IN_PROGRESS' : 'OPEN';
+    const nextVacStatus = activeCount >= quota ? 'CLOSED' : 'OPEN';
+
+    await supabase
+      .from('job_orders')
+      .update({
+        fulfilled_count: activeCount,
+        status: targetJo.status === 'CLOSED' && activeCount === 0 ? 'CLOSED' : nextJoStatus,
+      })
+      .eq('id', targetJoId);
+
+    await supabase
+      .from('job_vacancies')
+      .update({ status: nextVacStatus })
+      .eq('job_order_id', targetJoId);
+  };
+
   const handleSaveReservation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedJobOrderId || !selectedCandidateId) {
@@ -713,6 +790,9 @@ export default function JobOrderReservationModule({
     setSuccessMsg(null);
 
     try {
+      const targetJo = jobOrders.find((j) => j.id === selectedJobOrderId);
+      const targetCand = candidates.find((c) => c.id === selectedCandidateId);
+
       const payload = {
         job_order_id: selectedJobOrderId,
         candidate_id: selectedCandidateId,
@@ -726,22 +806,38 @@ export default function JobOrderReservationModule({
           .update(payload)
           .eq('id', editingReservationId);
         if (error) throw error;
-        setSuccessMsg('Data Reservasi Kandidat berhasil diperbarui.');
       } else {
         const { error } = await supabase.from('job_order_reservations').insert(payload);
         if (error) throw error;
-
-        if (['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED'].includes(reservationStatus)) {
-          await supabase
-            .from('candidates')
-            .update({ readiness_status: 'RESERVED' })
-            .eq('id', selectedCandidateId);
-        }
-
-        setSuccessMsg(
-          'Kandidat berhasil direservasi ke Job Order dan kuota terpenuhi otomatis ter-update!'
-        );
       }
+
+      // Sinkronisasi dua arah ke tabel candidates (readiness_status & vacancy_code)
+      const isActiveReservation = ['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED'].includes(
+        reservationStatus
+      );
+      const mergedVacCodes = Array.from(
+        new Set([
+          ...splitVacancyCodes(targetCand?.vacancy_code),
+          ...splitVacancyCodes(targetJo?.vacancy_code),
+        ])
+      ).join(', ');
+
+      await supabase
+        .from('candidates')
+        .update({
+          readiness_status: isActiveReservation ? 'RESERVED' : 'READY',
+          ...(mergedVacCodes ? { vacancy_code: mergedVacCodes } : {}),
+        })
+        .eq('id', selectedCandidateId);
+
+      // Sinkronisasi kuota & status Job Order + Lowongan
+      await syncJobOrderAndVacancyQuota(selectedJobOrderId);
+
+      setSuccessMsg(
+        editingReservationId
+          ? `Reservasi kandidat ${targetCand?.full_name || ''} pada ${targetJo?.job_order_code || ''} diperbarui & tersinkron ke Talent Pool!`
+          : `Kandidat ${targetCand?.full_name || ''} berhasil direservasi ke ${targetJo?.job_order_code || ''} dan status Talent Pool serta kuota Job Order otomatis diperbarui!`
+      );
 
       resetReservationForm();
       await fetchAllData();
@@ -778,7 +874,13 @@ export default function JobOrderReservationModule({
         .update({ readiness_status: 'READY' })
         .eq('id', resv.candidate_id);
 
-      setSuccessMsg('Reservasi kandidat dibatalkan dan kandidat kembali berstatus READY di Talent Pool.');
+      if (resv.job_order_id) {
+        await syncJobOrderAndVacancyQuota(resv.job_order_id);
+      }
+
+      setSuccessMsg(
+        'Reservasi kandidat dibatalkan, status kandidat kembali READY di Talent Pool, dan kuota Job Order diperbarui.'
+      );
       await fetchAllData();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Gagal menghapus reservasi.';
@@ -792,14 +894,111 @@ export default function JobOrderReservationModule({
     return applicantCodesList.filter((item) => item.codes.includes(target)).length;
   };
 
+  // ============================================================================
+  // PENYARINGAN KETAT KANDIDAT TALENT POOL BERDASARKAN JOB ORDER / LOWONGAN AKTIF
+  // ============================================================================
   const activeSelectedJo = jobOrders.find((j) => j.id === selectedJobOrderId) || null;
-  const prioritizedCandidates = [...candidates].sort((a, b) => {
-    const aBranchMatch = activeSelectedJo?.branch_id && a.branch_id === activeSelectedJo.branch_id ? 1 : 0;
-    const bBranchMatch = activeSelectedJo?.branch_id && b.branch_id === activeSelectedJo.branch_id ? 1 : 0;
-    if (aBranchMatch !== bBranchMatch) return bBranchMatch - aBranchMatch;
-    if ((a.hasKta ? 1 : 0) !== (b.hasKta ? 1 : 0)) return (b.hasKta ? 1 : 0) - (a.hasKta ? 1 : 0);
-    return Number(b.samapta_score || 0) - Number(a.samapta_score || 0);
-  });
+  const activeLinkedVacancy = activeSelectedJo
+    ? vacancies.find(
+        (v) =>
+          v.job_order_id === activeSelectedJo.id ||
+          (activeSelectedJo.vacancy_id && v.id === activeSelectedJo.vacancy_id) ||
+          (activeSelectedJo.vacancy_code &&
+            String(v.code || v.vacancy_code || '').trim().toUpperCase() ===
+              String(activeSelectedJo.vacancy_code).trim().toUpperCase())
+      ) || null
+    : null;
+
+  const activeTargetVacCodes = new Set<string>(
+    [
+      ...splitVacancyCodes(activeSelectedJo?.vacancy_code),
+      ...splitVacancyCodes(activeLinkedVacancy?.code),
+      ...splitVacancyCodes(activeLinkedVacancy?.vacancy_code),
+    ].filter(Boolean)
+  );
+  const activeTargetVacIds = new Set<string>(
+    [activeSelectedJo?.vacancy_id || '', activeLinkedVacancy?.id || ''].filter(Boolean)
+  );
+  const displayActiveVacCode =
+    Array.from(activeTargetVacCodes)[0] || activeSelectedJo?.vacancy_code || '';
+
+  const eligibleCandidates = (() => {
+    if (!activeSelectedJo) return [];
+
+    const alreadyReservedOnThisJo = new Set<string>(
+      reservations
+        .filter(
+          (r) =>
+            r.job_order_id === activeSelectedJo.id &&
+            r.id !== editingReservationId &&
+            ['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED'].includes(
+              String(r.status || '').toUpperCase()
+            )
+        )
+        .map((r) => String(r.candidate_id))
+    );
+
+    const matchedPool = candidates.filter((cand) => {
+      if (alreadyReservedOnThisJo.has(String(cand.id))) return false;
+      if (allowCrossVacancyPool) return true;
+
+      const candCodes = cand.linkedVacancyCodes || splitVacancyCodes(cand.vacancy_code);
+      const candIds = cand.linkedVacancyIds || (cand.vacancy_id ? [String(cand.vacancy_id)] : []);
+
+      const codeMatch = candCodes.some((c) => activeTargetVacCodes.has(c));
+      const idMatch = candIds.some((id) => activeTargetVacIds.has(id));
+      const directJoMatch =
+        cand.job_order_id && String(cand.job_order_id) === String(activeSelectedJo.id);
+
+      return codeMatch || idMatch || Boolean(directJoMatch);
+    });
+
+    return matchedPool.sort((a, b) => {
+      if ((a.hasKta ? 1 : 0) !== (b.hasKta ? 1 : 0)) return (b.hasKta ? 1 : 0) - (a.hasKta ? 1 : 0);
+      const scoreDiff = Number(b.samapta_score || 0) - Number(a.samapta_score || 0);
+      if (scoreDiff !== 0) return scoreDiff;
+      return String(a.full_name || '').localeCompare(String(b.full_name || ''));
+    });
+  })();
+
+  const handleSelectReservationJobOrder = (joId: string) => {
+    setSelectedJobOrderId(joId);
+    if (!joId) {
+      setSelectedCandidateId('');
+      return;
+    }
+
+    const nextJo = jobOrders.find((j) => j.id === joId);
+    const nextVac = nextJo
+      ? vacancies.find(
+          (v) =>
+            v.job_order_id === nextJo.id ||
+            (nextJo.vacancy_id && v.id === nextJo.vacancy_id) ||
+            (nextJo.vacancy_code &&
+              String(v.code || v.vacancy_code || '').trim().toUpperCase() ===
+                String(nextJo.vacancy_code).trim().toUpperCase())
+        )
+      : null;
+    const nextCodes = new Set<string>([
+      ...splitVacancyCodes(nextJo?.vacancy_code),
+      ...splitVacancyCodes(nextVac?.code),
+      ...splitVacancyCodes(nextVac?.vacancy_code),
+    ]);
+    const nextIds = new Set<string>(
+      [nextJo?.vacancy_id || '', nextVac?.id || ''].filter(Boolean)
+    );
+
+    if (selectedCandidateId && !allowCrossVacancyPool) {
+      const currentCand = candidates.find((c) => c.id === selectedCandidateId);
+      const stillValid =
+        currentCand &&
+        ((currentCand.linkedVacancyCodes || []).some((c) => nextCodes.has(c)) ||
+          (currentCand.linkedVacancyIds || []).some((id) => nextIds.has(id)));
+      if (!stillValid) {
+        setSelectedCandidateId('');
+      }
+    }
+  };
 
   const filteredJobOrders = jobOrders.filter((jo) => {
     const isInternal = !jo.client_user_id;
@@ -823,14 +1022,14 @@ export default function JobOrderReservationModule({
 
   return (
     <div className="space-y-6">
-      {/* Header & Navigasi Sub-Modul Terpadu (Tanpa Tabel Duplikat) */}
+      {/* Header & Navigasi Sub-Modul Terpadu */}
       <div className="flex flex-col gap-4 rounded-2xl border border-amber-200/70 bg-amber-50/60 p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-lg font-extrabold text-[#3B261D]">
             Job Order, Reservasi &amp; Lowongan Kerja (Terpadu)
           </h2>
           <p className="text-xs text-stone-600">
-            Satu sumber data terpadu untuk <strong>Kebutuhan Klien (Database User)</strong> dan <strong>Kebutuhan Stok Internal Cabang</strong> yang tersinkron langsung ke <strong>Screening Pelamar</strong> &amp; <strong>Portal Pelamar</strong>.
+            Satu sumber data terpadu untuk <strong>Kebutuhan Klien (Database User)</strong> dan <strong>Kebutuhan Stok Internal Cabang</strong> yang tersinkron dua arah dengan <strong>Screening Pelamar</strong> &amp; <strong>Talent Pool</strong>.
           </p>
         </div>
 
@@ -945,7 +1144,6 @@ export default function JobOrderReservationModule({
             </div>
 
             {isInternalBuffer ? (
-              /* MODE 1: KEBUTUHAN STOK INTERNAL CABANG (Hanya 3 Pengikat Utama: Master Posisi, Area Provinsi, Cabang Operasional) */
               <div className="grid grid-cols-1 gap-4 rounded-xl border border-amber-300/70 bg-amber-50/40 p-4 md:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-extrabold text-[#3B261D]">
@@ -1008,7 +1206,6 @@ export default function JobOrderReservationModule({
                 </div>
               </div>
             ) : (
-              /* MODE 2: KEBUTUHAN KLIEN / USER (Master Database User + Site + Posisi) */
               <>
                 <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#B87A68]/25 bg-[#FDF8F3] p-4 md:grid-cols-12">
                   <div className="md:col-span-5">
@@ -1146,7 +1343,6 @@ export default function JobOrderReservationModule({
               </>
             )}
 
-            {/* Parameter Kuota, Gaji, Kode & Status (Berlaku untuk Kedua Skema) */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-bold text-stone-600">
@@ -1236,7 +1432,7 @@ export default function JobOrderReservationModule({
             </div>
           </form>
 
-          {/* Satu Tabel Terpadu: Daftar Job Order & Lowongan Kerja (Sinkron 100% dengan Screening Pelamar) */}
+          {/* Satu Tabel Terpadu: Daftar Job Order & Lowongan Kerja */}
           <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
               <div>
@@ -1407,7 +1603,7 @@ export default function JobOrderReservationModule({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setSelectedJobOrderId(jo.id);
+                                  handleSelectReservationJobOrder(jo.id);
                                   setActiveTab('reservations');
                                 }}
                                 className="rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
@@ -1450,7 +1646,7 @@ export default function JobOrderReservationModule({
             onSubmit={handleSaveReservation}
             className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
           >
-            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
               <div>
                 <h3 className="text-base font-extrabold text-[#3B261D]">
                   {editingReservationId
@@ -1458,18 +1654,29 @@ export default function JobOrderReservationModule({
                     : 'Reservasi Kandidat Siap Pakai ke Job Order'}
                 </h3>
                 <p className="text-xs text-stone-500">
-                  Kandidat diurutkan otomatis berdasarkan kesesuaian Cabang, status KTA Satpam &amp; Skor Samapta.
+                  Dropdown <strong>Pilih Kandidat (Talent Pool)</strong> tersaring otomatis hanya untuk pelamar yang memilih lowongan pada Job Order aktif.
                 </p>
               </div>
-              {editingReservationId && (
-                <button
-                  type="button"
-                  onClick={resetReservationForm}
-                  className="text-xs font-medium text-stone-500 hover:text-stone-800"
-                >
-                  Batal Edit
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-semibold text-stone-600">
+                  <input
+                    type="checkbox"
+                    checked={allowCrossVacancyPool}
+                    onChange={(e) => setAllowCrossVacancyPool(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-600"
+                  />
+                  <span>Tampilkan lintas lowongan</span>
+                </label>
+                {editingReservationId && (
+                  <button
+                    type="button"
+                    onClick={resetReservationForm}
+                    className="text-xs font-medium text-stone-500 hover:text-stone-800"
+                  >
+                    Batal Edit
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -1479,7 +1686,7 @@ export default function JobOrderReservationModule({
                 </label>
                 <select
                   value={selectedJobOrderId}
-                  onChange={(e) => setSelectedJobOrderId(e.target.value)}
+                  onChange={(e) => handleSelectReservationJobOrder(e.target.value)}
                   required
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
                 >
@@ -1500,18 +1707,41 @@ export default function JobOrderReservationModule({
                   value={selectedCandidateId}
                   onChange={(e) => setSelectedCandidateId(e.target.value)}
                   required
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+                  disabled={!selectedJobOrderId}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none disabled:bg-stone-100 disabled:text-stone-400"
                 >
-                  <option value="">-- Pilih Kandidat --</option>
-                  {prioritizedCandidates.map((cand) => (
-                    <option key={cand.id} value={cand.id}>
-                      {cand.nip ? `[${cand.nip}] ` : cand.candidate_code ? `[${cand.candidate_code}] ` : ''}
-                      {cand.full_name}
-                      {cand.hasKta ? ' • KTA AKTIF' : ''}
-                      {cand.samapta_score ? ` • Samapta: ${cand.samapta_score}` : ''}
+                  {!selectedJobOrderId ? (
+                    <option value="">-- Pilih Job Order terlebih dahulu --</option>
+                  ) : eligibleCandidates.length === 0 ? (
+                    <option value="">
+                      -- Belum ada kandidat Talent Pool pada lowongan ini --
                     </option>
-                  ))}
+                  ) : (
+                    <>
+                      <option value="">
+                        -- Pilih Kandidat ({eligibleCandidates.length} Pelamar Terkait) --
+                      </option>
+                      {eligibleCandidates.map((cand) => (
+                        <option key={cand.id} value={cand.id}>
+                          {cand.nip ? `[${cand.nip}] ` : cand.candidate_code ? `[${cand.candidate_code}] ` : ''}
+                          {cand.full_name}
+                          {cand.hasKta ? ' • KTA AKTIF' : ''}
+                          {cand.samapta_score ? ` • Samapta: ${cand.samapta_score}` : ''}
+                        </option>
+                      ))}
+                    </>
+                  )}
                 </select>
+                {activeSelectedJo && (
+                  <div className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-[#3B261D]">
+                    <Filter className="h-3 w-3 text-[#B87A68]" />
+                    <span>
+                      {allowCrossVacancyPool
+                        ? `Mode lintas lowongan aktif (${eligibleCandidates.length} kandidat)`
+                        : `Filter aktif: ${activeSelectedJo.job_order_code}${displayActiveVacCode ? ` (${displayActiveVacCode})` : ''} • ${eligibleCandidates.length} kandidat sesuai`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1548,8 +1778,8 @@ export default function JobOrderReservationModule({
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-60"
+                disabled={submitting || !selectedJobOrderId || !selectedCandidateId}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
               >
                 <ShieldCheck className="h-4 w-4" />
                 {submitting
@@ -1568,7 +1798,7 @@ export default function JobOrderReservationModule({
                 <thead className="bg-[#3B261D] text-left text-xs font-semibold uppercase text-stone-100">
                   <tr>
                     <th className="px-4 py-3">Kandidat</th>
-                    <th className="px-4 py-3">Job Order</th>
+                    <th className="px-4 py-3">Job Order &amp; Lowongan</th>
                     <th className="px-4 py-3">Skema / User &amp; Site</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Catatan</th>
@@ -1602,6 +1832,7 @@ export default function JobOrderReservationModule({
                         <td className="px-4 py-3">
                           <div className="font-mono text-xs font-semibold text-stone-700">
                             {resv.job_orders?.job_order_code || '-'}
+                            {resv.job_orders?.vacancy_code ? ` • ${resv.job_orders.vacancy_code}` : ''}
                           </div>
                           <div className="text-stone-600">
                             {resv.job_orders?.position_title || '-'}

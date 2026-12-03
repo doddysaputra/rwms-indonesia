@@ -228,6 +228,7 @@ export default function VacancyScreeningModule({ onNavigateToModule }: { onNavig
       email: app.email,
       samapta_score: score,
       readiness_status: 'READY',
+        vacancy_code: (app as any)?.vacancy_code || null,
     });
 
     if (candErr) {
