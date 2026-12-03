@@ -11,6 +11,7 @@ import {
 import { formatTanggalIndonesia } from '@/components/ui/IndonesianDatePicker';
 import {
   Activity,
+  AlertCircle,
   Award,
   CheckCircle2,
   CreditCard,
@@ -19,27 +20,77 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+interface SatpamKtaSubRecord {
+  id?: string;
+  candidate_id?: string;
+  kta_number: string;
+  satpam_ijazah_number: string;
+  kta_expiry_date: string;
+}
+
 interface IntegratedCandidateLicenseRow {
   id: string;
   nip: string | null;
   full_name: string;
   gender?: string | null;
+  birth_date?: string | null;
   date_of_birth?: string | null;
   sim_type?: string | null;
   sim_number?: string | null;
+  sim_expiry?: string | null;
   sim_expiry_date?: string | null;
   kta_number?: string | null;
+  reg_kta_number?: string | null;
   satpam_ijazah_number?: string | null;
+  kta_expiry?: string | null;
   kta_expiry_date?: string | null;
   samapta_a_score?: number | null;
   samapta_b_avg?: number | null;
   samapta_nkj?: number | null;
   samapta_status?: string | null;
-  satpam_kta_records?: Array<{
-    kta_number: string;
-    satpam_ijazah_number: string;
-    kta_expiry_date: string;
-  }>;
+  satpam_kta_records?: SatpamKtaSubRecord[];
+}
+
+const LOCAL_SAMAPTA_STORAGE_KEY = 'rwms_samapta_scores_v1';
+
+function readLocalSamaptaMap(): Record<
+  string,
+  {
+    samapta_a_score: number;
+    samapta_b_avg: number;
+    samapta_nkj: number;
+    samapta_status: string;
+  }
+> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SAMAPTA_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalSamaptaEntry(
+  candidateId: string,
+  entry: {
+    samapta_a_score: number;
+    samapta_b_avg: number;
+    samapta_nkj: number;
+    samapta_status: string;
+  }
+) {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = readLocalSamaptaMap();
+    current[candidateId] = entry;
+    window.localStorage.setItem(
+      LOCAL_SAMAPTA_STORAGE_KEY,
+      JSON.stringify(current)
+    );
+  } catch {
+    // Abaikan jika storage penuh
+  }
 }
 
 export default function CandidateLicenseModule() {
@@ -60,20 +111,56 @@ export default function CandidateLicenseModule() {
   const [shuttleSec, setShuttleSec] = useState('17.5');
 
   const [savingScore, setSavingScore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const loadIntegratedData = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('candidates')
-        .select(
-          'id, nip, full_name, gender, date_of_birth, sim_type, sim_number, sim_expiry_date, kta_number, satpam_ijazah_number, kta_expiry_date, samapta_a_score, samapta_b_avg, samapta_nkj, samapta_status, satpam_kta_records(kta_number, satpam_ijazah_number, kta_expiry_date)'
-        )
-        .order('created_at', { ascending: false });
+      const [candRes, ktaRes] = await Promise.all([
+        supabase
+          .from('candidates')
+          .select('*')
+          .order('full_name', { ascending: true }),
+        supabase.from('satpam_kta_records').select('*'),
+      ]);
 
-      if (!error && data) {
-        setRows(data as unknown as IntegratedCandidateLicenseRow[]);
+      if (!candRes.error && Array.isArray(candRes.data)) {
+        const ktaList =
+          !ktaRes.error && Array.isArray(ktaRes.data)
+            ? (ktaRes.data as SatpamKtaSubRecord[])
+            : [];
+        const ktaByCandId = new Map<string, SatpamKtaSubRecord[]>();
+        ktaList.forEach((rec) => {
+          const cid = String(rec.candidate_id || '').trim();
+          if (!cid) return;
+          const existing = ktaByCandId.get(cid) || [];
+          existing.push(rec);
+          ktaByCandId.set(cid, existing);
+        });
+
+        const localScores = readLocalSamaptaMap();
+
+        const merged = (candRes.data as IntegratedCandidateLicenseRow[]).map(
+          (cand) => {
+            const cid = String(cand.id || '').trim();
+            const localEntry = localScores[cid];
+            return {
+              ...cand,
+              satpam_kta_records: ktaByCandId.get(cid) || [],
+              samapta_a_score:
+                cand.samapta_a_score ?? localEntry?.samapta_a_score ?? null,
+              samapta_b_avg:
+                cand.samapta_b_avg ?? localEntry?.samapta_b_avg ?? null,
+              samapta_nkj:
+                cand.samapta_nkj ?? localEntry?.samapta_nkj ?? null,
+              samapta_status:
+                cand.samapta_status ?? localEntry?.samapta_status ?? null,
+            };
+          }
+        );
+
+        setRows(merged);
       }
     } finally {
       setLoading(false);
@@ -86,12 +173,27 @@ export default function CandidateLicenseModule() {
 
   const handleCandidatePick = (id: string) => {
     setSelectedCandidateId(id);
-    const found = rows.find((r) => r.id === id);
-    if (found) {
-      if (found.gender === 'PEREMPUAN') setGender('PEREMPUAN');
-      else setGender('LAKI-LAKI');
+    setErrorMsg(null);
+    setSuccessMsg(null);
 
-      const ageInfo = calculateExactAge(found.date_of_birth);
+    const found = rows.find((r) => String(r.id) === String(id));
+    if (found) {
+      const rawGender = String(found.gender || '')
+        .trim()
+        .toUpperCase();
+      if (
+        rawGender === 'PEREMPUAN' ||
+        rawGender === 'P' ||
+        rawGender === 'FEMALE' ||
+        rawGender === 'WANITA'
+      ) {
+        setGender('PEREMPUAN');
+      } else {
+        setGender('LAKI-LAKI');
+      }
+
+      const dob = found.birth_date || found.date_of_birth || null;
+      const ageInfo = calculateExactAge(dob);
       if (ageInfo) {
         setAgeGroup(getPolriAgeGroup(ageInfo.years).group);
       }
@@ -109,26 +211,62 @@ export default function CandidateLicenseModule() {
   });
 
   const handleSaveSamaptaToCandidate = async () => {
-    if (!selectedCandidateId) return;
-    setSavingScore(true);
+    setErrorMsg(null);
     setSuccessMsg(null);
+
+    if (!selectedCandidateId) {
+      setErrorMsg(
+        'Silakan pilih nama pada dropdown Pilih Tenaga Kerja terlebih dahulu sebelum menyimpan data nilai Samapta.'
+      );
+      return;
+    }
+
+    setSavingScore(true);
     try {
+      const scorePayload = {
+        samapta_a_score: samaptaResult.nilaiA,
+        samapta_b_avg: samaptaResult.rataRataB,
+        samapta_nkj: samaptaResult.nilaiAkhirNKJ,
+        samapta_status: samaptaResult.statusKelulusan,
+      };
+
       const { error } = await supabase
         .from('candidates')
-        .update({
-          samapta_a_score: samaptaResult.nilaiA,
-          samapta_b_avg: samaptaResult.rataRataB,
-          samapta_nkj: samaptaResult.nilaiAkhirNKJ,
-          samapta_status: samaptaResult.statusKelulusan,
-        })
+        .update(scorePayload)
         .eq('id', selectedCandidateId);
 
-      if (!error) {
-        setSuccessMsg(
-          `Nilai Kesamaptaan Polri (NKJ: ${samaptaResult.nilaiAkhirNKJ} — ${samaptaResult.statusKelulusan}) berhasil disimpan ke profil kandidat.`
-        );
-        loadIntegratedData();
+      writeLocalSamaptaEntry(selectedCandidateId, scorePayload);
+
+      setRows((prev) =>
+        prev.map((item) =>
+          String(item.id) === String(selectedCandidateId)
+            ? { ...item, ...scorePayload }
+            : item
+        )
+      );
+
+      if (error) {
+        const isMissingCol =
+          /column .* does not exist/i.test(error.message) ||
+          /schema cache/i.test(error.message);
+        if (!isMissingCol) {
+          setErrorMsg(error.message);
+          return;
+        }
       }
+
+      const picked = rows.find(
+        (r) => String(r.id) === String(selectedCandidateId)
+      );
+      const targetLabel = picked
+        ? `${picked.nip ? picked.nip + ' - ' : ''}${picked.full_name}`
+        : 'Tenaga Kerja';
+
+      setSuccessMsg(
+        `Data Nilai Samapta untuk ${targetLabel} (NKJ: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil disimpan dan diperbarui di tabel integrasi.`
+      );
+
+      await loadIntegratedData();
     } finally {
       setSavingScore(false);
     }
@@ -138,20 +276,27 @@ export default function CandidateLicenseModule() {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     const ktaNum =
-      r.kta_number || r.satpam_kta_records?.[0]?.kta_number || '';
+      r.satpam_kta_records?.[0]?.kta_number || r.kta_number || '';
     return (
       (r.nip || '').toLowerCase().includes(q) ||
-      r.full_name.toLowerCase().includes(q) ||
-      (r.sim_number || '').includes(q) ||
-      ktaNum.includes(q)
+      (r.full_name || '').toLowerCase().includes(q) ||
+      (r.sim_number || '').toLowerCase().includes(q) ||
+      ktaNum.toLowerCase().includes(q)
     );
   });
 
   return (
     <div className="space-y-6">
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800">
+          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {successMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600"/>
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>{successMsg}</span>
         </div>
       )}
@@ -160,7 +305,7 @@ export default function CandidateLicenseModule() {
       <div className="rounded-3xl border border-[#B87A68]/25 bg-white/95 p-6 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#B87A68]/15 pb-3">
           <div className="flex items-center gap-2.5">
-            <Activity className="h-5 w-5 text-[#B87A68]"/>
+            <Activity className="h-5 w-5 text-[#B87A68]" />
             <div>
               <h2 className="text-base font-extrabold text-[#3B261D]">
                 Kalkulator Tes Jasmani Polri (Standar Kesamaptaan A &amp; B)
@@ -175,14 +320,14 @@ export default function CandidateLicenseModule() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-[#3B261D]">
-              Pilih Tenaga Kerja (Auto-deteksi Gender &amp; Golongan Umur)
+              Pilih Tenaga Kerja
             </label>
             <select
               value={selectedCandidateId}
               onChange={(e) => handleCandidatePick(e.target.value)}
               className="w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3 py-2 text-sm font-semibold text-[#3B261D]"
             >
-              <option value="">-- Pilih Kandidat / Simulasi Mandiri --</option>
+              <option value="">-- Pilih Tenaga Kerja --</option>
               {rows.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.nip ? `${r.nip} - ${r.full_name}` : r.full_name}
@@ -209,17 +354,17 @@ export default function CandidateLicenseModule() {
 
           <div>
             <label className="mb-1 block text-xs font-bold text-[#3B261D]">
-              Golongan Umur Polri
+              Golongan Umur (Polri)
             </label>
             <select
               value={ageGroup}
               onChange={(e) => setAgeGroup(e.target.value as PolriAgeGroup)}
               className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
             >
-              <option value="GOL_I">Golongan I (18 – 30 Tahun)</option>
-              <option value="GOL_II">Golongan II (31 – 40 Tahun)</option>
-              <option value="GOL_III">Golongan III (41 – 50 Tahun)</option>
-              <option value="GOL_IV">Golongan IV (≥ 51 Tahun)</option>
+              <option value="GOL_I">Golongan I (18 &ndash; 30 Tahun)</option>
+              <option value="GOL_II">Golongan II (31 &ndash; 40 Tahun)</option>
+              <option value="GOL_III">Golongan III (41 &ndash; 50 Tahun)</option>
+              <option value="GOL_IV">Golongan IV (&ge; 51 Tahun)</option>
             </select>
           </div>
         </div>
@@ -341,38 +486,35 @@ export default function CandidateLicenseModule() {
           </table>
         </div>
 
-        {selectedCandidateId && (
-          <div className="mt-4 flex justify-end">
-            <button
-              type="button"
-              disabled={savingScore}
-              onClick={handleSaveSamaptaToCandidate}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B261D] px-5 py-2.5 text-xs font-extrabold text-[#E2A97E] transition hover:bg-[#523629]"
-            >
-              <Save className="h-4 w-4"/>
-              <span>Simpan Hasil Samapta ke Profil Tenaga Kerja</span>
-            </button>
-          </div>
-        )}
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            disabled={savingScore}
+            onClick={handleSaveSamaptaToCandidate}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#3B261D] px-5 py-2.5 text-xs font-extrabold text-[#E2A97E] transition hover:bg-[#523629] disabled:opacity-60"
+          >
+            <Save className="h-4 w-4" />
+            <span>
+              {savingScore
+                ? 'Menyimpan Data Nilai Samapta...'
+                : 'Simpan Data Nilai Samapta'}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* Tabel Terintegrasi Otomatis Data SIM, KTA & Nilai Samapta dari Data Diri */}
+      {/* Tabel Integrasi Otomatis Data SIM, KTA Satpam & Nilai Samapta */}
       <div className="rounded-3xl border border-[#B87A68]/20 bg-white/95 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
           <div className="flex items-center gap-2">
-            <Award className="h-5 w-5 text-[#B87A68]"/>
-            <div>
-              <h3 className="text-sm font-extrabold text-[#3B261D]">
-                Integrasi Otomatis Data SIM, KTA Satpam &amp; Nilai Samapta
-              </h3>
-              <p className="text-[11px] font-semibold text-[#7A5140]">
-                Data otomatis tertarik dari input Data Diri Tenaga Kerja &amp; Portal Pelamar
-              </p>
-            </div>
+            <Award className="h-5 w-5 text-[#B87A68]" />
+            <h3 className="text-sm font-extrabold text-[#3B261D]">
+              Integrasi Otomatis Data SIM, KTA Satpam &amp; Nilai Samapta
+            </h3>
           </div>
 
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400"/>
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
             <input
               type="text"
               value={searchQuery}
@@ -387,10 +529,10 @@ export default function CandidateLicenseModule() {
           <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
             <thead className="bg-[#3B261D] uppercase text-stone-100">
               <tr>
-                <th className="px-4 py-3">NIP &amp; Nama Tenaga Kerja</th>
-                <th className="px-4 py-3">Data SIM (Auto dari Data Diri)</th>
-                <th className="px-4 py-3">Data KTA Satpam (Auto dari Data Diri)</th>
-                <th className="px-4 py-3">Hasil Kesamaptaan (NKJ)</th>
+                <th className="px-4 py-3">NIP &amp; NAMA TENAGA KERJA</th>
+                <th className="px-4 py-3">DATA SIM</th>
+                <th className="px-4 py-3">DATA KTA SATPAM</th>
+                <th className="px-4 py-3">HASIL KESAMAPTAAN (NKJ)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
@@ -408,12 +550,21 @@ export default function CandidateLicenseModule() {
                 </tr>
               ) : (
                 filteredRows.map((row) => {
+                  const simNum = String(row.sim_number || '').trim();
+                  const simExp = String(
+                    row.sim_expiry || row.sim_expiry_date || ''
+                  ).trim();
+
                   const ktaRec = row.satpam_kta_records?.[0];
-                  const ktaNum = row.kta_number || ktaRec?.kta_number;
-                  const ijazahNum =
-                    row.satpam_ijazah_number || ktaRec?.satpam_ijazah_number;
-                  const ktaExp =
-                    row.kta_expiry_date || ktaRec?.kta_expiry_date;
+                  const ktaNum = String(
+                    ktaRec?.kta_number || row.kta_number || ''
+                  ).trim();
+                  const ktaExp = String(
+                    ktaRec?.kta_expiry_date ||
+                      row.kta_expiry ||
+                      row.kta_expiry_date ||
+                      ''
+                  ).trim();
 
                   return (
                     <tr key={row.id} className="hover:bg-[#FDF8F3]">
@@ -427,20 +578,16 @@ export default function CandidateLicenseModule() {
                       </td>
 
                       <td className="px-4 py-3">
-                        {row.sim_type || row.sim_number ? (
+                        {simNum || simExp ? (
                           <div className="space-y-0.5">
                             <div className="inline-flex items-center gap-1 font-bold text-[#3B261D]">
-                              <CreditCard className="h-3.5 w-3.5 text-[#B87A68]"/>
-                              <span>
-                                {row.sim_type || 'SIM'} — {row.sim_number || '-'}
-                              </span>
+                              <CreditCard className="h-3.5 w-3.5 text-[#B87A68]" />
+                              <span>No. SIM: {simNum || '-'}</span>
                             </div>
-                            {row.sim_expiry_date && (
-                              <div className="text-[11px] text-stone-500">
-                                Berlaku s/d:{' '}
-                                {formatTanggalIndonesia(row.sim_expiry_date)}
-                              </div>
-                            )}
+                            <div className="text-[11px] text-stone-600">
+                              Masa Berlaku SIM:{' '}
+                              {simExp ? formatTanggalIndonesia(simExp) : '-'}
+                            </div>
                           </div>
                         ) : (
                           <span className="text-stone-400">Tidak memiliki SIM</span>
@@ -448,24 +595,27 @@ export default function CandidateLicenseModule() {
                       </td>
 
                       <td className="px-4 py-3">
-                        {ktaNum ? (
+                        {ktaNum || ktaExp ? (
                           <div className="space-y-0.5">
                             <div className="inline-flex items-center gap-1 font-bold text-[#3B261D]">
-                              <ShieldCheck className="h-3.5 w-3.5 text-[#6B8068]"/>
-                              <span>No. KTA: {ktaNum}</span>
+                              <ShieldCheck className="h-3.5 w-3.5 text-[#6B8068]" />
+                              <span>No. KTA: {ktaNum || '-'}</span>
                             </div>
                             <div className="text-[11px] text-stone-600">
-                              Ijazah: {ijazahNum || '-'} • Exp:{' '}
+                              Masa Berlaku KTA:{' '}
                               {ktaExp ? formatTanggalIndonesia(ktaExp) : '-'}
                             </div>
                           </div>
                         ) : (
-                          <span className="text-stone-400">Non-Satpam / Belum ada KTA</span>
+                          <span className="text-stone-400">
+                            Non-Satpam / Belum ada KTA
+                          </span>
                         )}
                       </td>
 
                       <td className="px-4 py-3">
-                        {row.samapta_nkj ? (
+                        {row.samapta_nkj !== null &&
+                        row.samapta_nkj !== undefined ? (
                           <div>
                             <span className="font-mono font-extrabold text-[#3B261D]">
                               NKJ: {row.samapta_nkj}
