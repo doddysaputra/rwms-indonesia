@@ -842,7 +842,7 @@ export default function JobOrderReservationModule({
       resetReservationForm();
       await fetchAllData();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Gagal menyimpan Reservasi Kandidat.';
+      const pgErr = err as any; const message = err instanceof Error ? err.message : [pgErr?.message, pgErr?.details, pgErr?.hint].filter(Boolean).join(' — ') || 'Gagal menyimpan Reservasi Kandidat.';
       setErrorMsg(message);
     } finally {
       setSubmitting(false);
