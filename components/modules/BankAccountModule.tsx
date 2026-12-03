@@ -36,6 +36,8 @@ interface BankAccountRecord {
 }
 
 interface BankAccountModuleProps {
+  userRole?: string;
+  userBranchId?: string | null;
   focusedCandidateId?: string | null;
   onNavigateToModule?: (tabKey: string, recordId?: string) => void;
 }
@@ -121,6 +123,8 @@ function mapBankToDropdown(rawBank: string): string {
 }
 
 export default function BankAccountModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId = null,
   focusedCandidateId = null,
   onNavigateToModule,
 }: BankAccountModuleProps) {
@@ -152,8 +156,7 @@ export default function BankAccountModule({
           .select('*, candidates(id, nip, full_name)')
           .order('created_at', { ascending: false }),
         supabase
-          .from('candidates')
-          .select('id, nip, full_name, bank_name, bank_account_number, bank_account_name')
+          .from('candidates').select('id, nip, full_name, bank_name, bank_account_number, bank_account_name').match(userBranchId ? { branch_id: userBranchId } : {})
           .order('full_name', { ascending: true }),
       ]);
 

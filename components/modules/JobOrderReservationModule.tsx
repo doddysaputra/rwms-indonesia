@@ -136,6 +136,8 @@ interface ReservationRecord {
 }
 
 interface JobOrderReservationModuleProps {
+  userRole?: string;
+  userBranchId?: string | null;
   focusedUserId?: string | null;
   onNavigateToModule?: (tabKey: string, recordId?: string) => void;
 }
@@ -149,6 +151,8 @@ function splitVacancyCodes(raw: unknown): string[] {
 }
 
 export default function JobOrderReservationModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId = null,
   focusedUserId = null,
   onNavigateToModule,
 }: JobOrderReservationModuleProps) {
@@ -221,7 +225,7 @@ export default function JobOrderReservationModule({
         resvRes,
       ] = await Promise.all([
         supabase.from('provinces').select('id, name').order('name', { ascending: true }),
-        supabase.from('branches').select('id, code, name, province_id').order('name', { ascending: true }),
+        supabase.from('branches').select('id, code, name, province_id').match(userBranchId ? { id: userBranchId } : {}).order('name', { ascending: true }),
         supabase
           .from('client_users')
           .select('id, user_code, user_name, province_id, branch_id, provinces(name)')
@@ -231,12 +235,11 @@ export default function JobOrderReservationModule({
           .select('id, client_user_id, province_id, branch_id, site_name')
           .order('site_name', { ascending: true }),
         supabase.from('positions').select('id, code, title, category').order('title', { ascending: true }),
-        supabase.from('candidates').select('*').order('full_name', { ascending: true }),
+        supabase.from('candidates').select('*').match(userBranchId ? { branch_id: userBranchId } : {}).order('full_name', { ascending: true }),
         supabase.from('candidate_applications').select('*'),
         supabase.from('satpam_kta_records').select('candidate_id, status'),
         supabase
-          .from('job_orders')
-          .select(
+          .from('job_orders').select(
             `
             id,
             job_order_code,
@@ -252,7 +255,7 @@ export default function JobOrderReservationModule({
             branch_id,
             client_user_id,
             client_site_id,
-            provinces ( name ),
+            provinces ( name ).match(userBranchId ? { branch_id: userBranchId } : {}),
             branches ( name ),
             positions ( title ),
             client_users ( user_code, user_name ),
@@ -374,7 +377,7 @@ export default function JobOrderReservationModule({
       if (!joRes.error && joRes.data) {
         setJobOrders(joRes.data as unknown as JobOrderRecord[]);
       } else if (joRes.error) {
-        const fbJo = await supabase.from('job_orders').select('*').order('created_at', { ascending: false });
+        const fbJo = await supabase.from('job_orders').select('*').match(userBranchId ? { branch_id: userBranchId } : {}).order('created_at', { ascending: false });
         if (fbJo.data) setJobOrders(fbJo.data as unknown as JobOrderRecord[]);
       }
 

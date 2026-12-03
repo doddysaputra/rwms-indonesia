@@ -35,6 +35,8 @@ interface SatpamKtaRecord {
 }
 
 interface SatpamKtaModuleProps {
+  userRole?: string;
+  userBranchId?: string | null;
   focusedCandidateId?: string | null;
   onNavigateToModule?: (tabKey: string, recordId?: string) => void;
 }
@@ -52,6 +54,8 @@ function hitungStatusKta(expiryDateIso: string): 'AKTIF' | 'TIDAK AKTIF' {
 }
 
 export default function SatpamKtaModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId = null,
   focusedCandidateId = null,
   onNavigateToModule,
 }: SatpamKtaModuleProps) {
@@ -83,7 +87,7 @@ export default function SatpamKtaModule({
           .select('*, candidates(id, nip, full_name)')
           .order('created_at', { ascending: false }),
         supabase
-          .from('candidates').select('id, nip, full_name, nik, kta_number, reg_kta_number, kta_expiry, kta_qualification')
+          .from('candidates').select('id, nip, full_name, nik, kta_number, reg_kta_number, kta_expiry, kta_qualification').match(userBranchId ? { branch_id: userBranchId } : {})
           .order('full_name', { ascending: true }),
       ]);
 

@@ -160,7 +160,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   REPLACEMENT_REQ: 'Permintaan Penggantian',
 };
 
-export default function WorkforceMonitoringModule() {
+export default function WorkforceMonitoringModule({ userRole = 'SUPER_ADMIN', userBranchId = null }: { userRole?: string; userBranchId?: string | null }) {
   const supabase = createClient();
 
   const [placements, setPlacements] = useState<ActivePlacementItem[]>([]);
@@ -192,17 +192,15 @@ export default function WorkforceMonitoringModule() {
     try {
       const [pRes, pkwtRes, lRes] = await Promise.all([
         supabase
-          .from('placements')
-          .select(
-            '*, candidates(id, nip, full_name, status, readiness_status), client_users(id, user_code, user_name), client_sites(id, site_name, branches(name)), branches(id, name), job_orders(id, job_order_code, position_title)'
+          .from('placements').select(
+            '*, candidates(id, nip, full_name, status, readiness_status).match(userBranchId ? { branch_id: userBranchId } : {}), client_users(id, user_code, user_name), client_sites(id, site_name, branches(name)), branches(id, name), job_orders(id, job_order_code, position_title)'
           )
           .eq('status', 'ACTIVE')
           .order('created_at', { ascending: false }),
         supabase
-          .from('pkwt_contracts')
-          .select(
+          .from('pkwt_contracts').select(
             'id, placement_id, candidate_id, pkwt_number, surat_tugas_number, start_date, end_date'
-          )
+          ).match(userBranchId ? { branch_id: userBranchId } : {})
           .order('created_at', { ascending: false }),
         supabase
           .from('workforce_monitoring_logs')
@@ -217,9 +215,8 @@ export default function WorkforceMonitoringModule() {
         activeList = pRes.data as unknown as ActivePlacementItem[];
       } else {
         const fbP = await supabase
-          .from('placements')
-          .select(
-            '*, candidates(id, nip, full_name), client_users(id, user_code, user_name), client_sites(id, site_name, branches(name))'
+          .from('placements').select(
+            '*, candidates(id, nip, full_name).match(userBranchId ? { branch_id: userBranchId } : {}), client_users(id, user_code, user_name), client_sites(id, site_name, branches(name))'
           )
           .eq('status', 'ACTIVE')
           .order('created_at', { ascending: false });

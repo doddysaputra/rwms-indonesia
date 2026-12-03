@@ -189,6 +189,11 @@ export default function DashboardClientShell({
       </header>
 
       {/* Main Module Workspace */}
+      {userBranchId && (
+        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900">
+          Mode Isolasi Cabang Aktif ({effectiveRole} • {userBranchLabel || 'Cabang Terkait'}) — Data otomatis difilter sesuai wilayah kerja Anda.
+        </div>
+      )}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
         {activeTab === 'overview' && <OverviewModule onNavigate={handleNavigateToModule} userRole={effectiveRole} userBranchId={userBranchId} />}
 
@@ -203,6 +208,8 @@ export default function DashboardClientShell({
 
         {activeTab === 'bank-accounts' && (
           <BankAccountModule
+            userRole={effectiveRole}
+            userBranchId={userBranchId}
             focusedCandidateId={focusedRecordId}
             onNavigateToModule={handleNavigateToModule}
           />
@@ -210,14 +217,16 @@ export default function DashboardClientShell({
 
         {activeTab === 'satpam-kta' && (
           <SatpamKtaModule
+            userRole={effectiveRole}
+            userBranchId={userBranchId}
             focusedCandidateId={focusedRecordId}
             onNavigateToModule={handleNavigateToModule}
           />
         )}
 
-        {activeTab === 'licenses' && <CandidateLicenseModule onNavigate={handleNavigateToModule} />}
+        {activeTab === 'licenses' && <CandidateLicenseModule userRole={effectiveRole} userBranchId={userBranchId} onNavigate={handleNavigateToModule} />}
 
-        {activeTab === 'screening' && <VacancyScreeningModule onNavigateToModule={handleNavigateToModule} />}
+        {activeTab === 'screening' && <VacancyScreeningModule userRole={effectiveRole} userBranchId={userBranchId} onNavigateToModule={handleNavigateToModule} />}
 
         {activeTab === 'client-users' && (
           <ClientUserModule
@@ -233,13 +242,13 @@ export default function DashboardClientShell({
           />
         )}
 
-        {activeTab === 'job-orders' && <JobOrderReservationModule focusedUserId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />}
+        {activeTab === 'job-orders' && <JobOrderReservationModule userRole={effectiveRole} userBranchId={userBranchId} focusedUserId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />}
 
         {activeTab === 'placement-pkwt' && (
-          <PlacementPkwtModule focusedReservationId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />
+          <PlacementPkwtModule userRole={effectiveRole} userBranchId={userBranchId} focusedReservationId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />
         )}
 
-        {activeTab === 'monitoring' && <WorkforceMonitoringModule />}
+        {activeTab === 'monitoring' && <WorkforceMonitoringModule userRole={effectiveRole} userBranchId={userBranchId} />}
 
         {activeTab === 'staff-accounts' && effectiveRole === 'SUPER_ADMIN' && (
           <StaffAccountModule currentUserEmail={userEmail} />

@@ -69,6 +69,8 @@ interface SavedSamaptaLocalEntry {
 }
 
 interface CandidateLicenseModuleProps {
+  userRole?: string;
+  userBranchId?: string | null;
   onNavigate?: (tabKey: string, recordId?: string) => void;
 }
 
@@ -102,6 +104,8 @@ function writeLocalSamaptaEntry(
 }
 
 export default function CandidateLicenseModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId = null,
   onNavigate,
 }: CandidateLicenseModuleProps) {
   const supabase = createClient();
@@ -129,8 +133,7 @@ export default function CandidateLicenseModule({
     try {
       const [candRes, ktaRes] = await Promise.all([
         supabase
-          .from('candidates')
-          .select('*')
+          .from('candidates').select('*').match(userBranchId ? { branch_id: userBranchId } : {})
           .order('full_name', { ascending: true }),
         supabase.from('satpam_kta_records').select('*'),
       ]);

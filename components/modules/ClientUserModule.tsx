@@ -69,11 +69,15 @@ interface ClientSiteRecord {
 }
 
 interface ClientUserModuleProps {
+  userRole?: string;
+  userBranchId?: string | null;
   focusedUserId?: string | null;
   onNavigateToModule?: (tabKey: string, recordId?: string) => void;
 }
 
 export default function ClientUserModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId: scopedBranchId = null,
   focusedUserId = null,
   onNavigateToModule,
 }: ClientUserModuleProps) {
@@ -128,12 +132,10 @@ export default function ClientUserModule({
           .select('id, code, name')
           .order('name', { ascending: true }),
         supabase
-          .from('branches')
-          .select('id, code, name, province_id')
+          .from('branches').select('id, code, name, province_id').match(scopedBranchId ? { id: scopedBranchId } : {})
           .order('name', { ascending: true }),
         supabase
-          .from('job_orders')
-          .select('id, client_user_id, client_site_id, quota_needed, fulfilled_count, status'),
+          .from('job_orders').select('id, client_user_id, client_site_id, quota_needed, fulfilled_count, status').match(userBranchId ? { branch_id: userBranchId } : {}),
         supabase
           .from('job_vacancies')
           .select('id, client_user_id, client_site_id, quota, status'),

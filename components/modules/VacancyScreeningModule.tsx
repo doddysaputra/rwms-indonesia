@@ -5,7 +5,11 @@ import { createClient } from '@/lib/supabase/client';
 import { Plus, UserPlus, CheckCircle2, XCircle, Search, FileSpreadsheet, Filter, ArrowUpRight, X } from 'lucide-react';
 import type { Applicant, Branch, JobVacancy, Position } from '@/types/database.types';
 
-export default function VacancyScreeningModule({ onNavigateToModule }: { onNavigateToModule?: (tabKey: string, recordId?: string) => void } = {}) {
+export default function VacancyScreeningModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId = null, onNavigateToModule }: { userRole?: string;
+  userBranchId?: string | null;
+  onNavigateToModule?: (tabKey: string, recordId?: string) => void } = {}) {
   const supabase = createClient();
   const [vacancies, setVacancies] = useState<JobVacancy[]>([]);
   const [applicants, setApplicants] = useState<Applicant[]>([]);
@@ -24,9 +28,9 @@ export default function VacancyScreeningModule({ onNavigateToModule }: { onNavig
     const [vRes, aRes, bRes, pRes, cRes, appRes] = await Promise.all([
       supabase.from('job_vacancies').select('*, branches(name, city), provinces(name), positions(title, category), client_users(user_code, user_name), client_sites(site_name), job_orders(job_order_code)').order('created_at', { ascending: false }),
       supabase.from('applicants').select('*, branches(name), positions(title)').order('created_at', { ascending: false }),
-      supabase.from('branches').select('*').eq('is_active', true),
+      supabase.from('branches').select('*').match(userBranchId ? { id: userBranchId } : {}).eq('is_active', true),
       supabase.from('positions').select('*').eq('is_active', true),
-      supabase.from('candidates').select('*').order('created_at', { ascending: false }),
+      supabase.from('candidates').select('*').match(userBranchId ? { branch_id: userBranchId } : {}).order('created_at', { ascending: false }),
       supabase.from('candidate_applications').select('*').order('created_at', { ascending: false }),
     ]);
 
@@ -253,7 +257,7 @@ export default function VacancyScreeningModule({ onNavigateToModule }: { onNavig
         const _sbClient = supabase;
         const [{ data: apps }, { data: cands }] = await Promise.all([
           _sbClient.from('candidate_applications').select('*'),
-          _sbClient.from('candidates').select('*'),
+          _sbClient.from('candidates').select('*').match(userBranchId ? { branch_id: userBranchId } : {}),
         ]);
 
         const appMap: Record<string, string> = {};

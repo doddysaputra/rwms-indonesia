@@ -167,11 +167,15 @@ interface PkwtRecord {
 }
 
 interface PlacementPkwtModuleProps {
+  userRole?: string;
+  userBranchId?: string | null;
   focusedReservationId?: string | null;
   onNavigateToModule?: (tabKey: string, recordId?: string) => void;
 }
 
 export default function PlacementPkwtModule({
+  userRole = 'SUPER_ADMIN',
+  userBranchId = null,
   focusedReservationId = null,
   onNavigateToModule,
 }: PlacementPkwtModuleProps) {
@@ -251,8 +255,7 @@ export default function PlacementPkwtModule({
       const [candRes, usrRes, siteRes, branchRes, resvRes, plRes, pkwtRes] =
         await Promise.all([
           supabase
-            .from('candidates')
-            .select('id, nip, full_name, nik, ktp_number, domicile_city, branch_id')
+            .from('candidates').select('id, nip, full_name, nik, ktp_number, domicile_city, branch_id').match(userBranchId ? { branch_id: userBranchId } : {})
             .order('full_name', { ascending: true }),
           supabase
             .from('client_users')
@@ -265,8 +268,7 @@ export default function PlacementPkwtModule({
             )
             .order('site_name', { ascending: true }),
           supabase
-            .from('branches')
-            .select('id, code, name, provinces(name)')
+            .from('branches').select('id, code, name, provinces(name).match(userBranchId ? { id: userBranchId } : {})')
             .order('name', { ascending: true }),
           supabase
             .from('job_order_reservations')
@@ -294,15 +296,13 @@ export default function PlacementPkwtModule({
             )
             .order('created_at', { ascending: false }),
           supabase
-            .from('placements')
-            .select(
-              '*, candidates(id, nip, full_name), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name)), branches(id, name, provinces(name)), job_orders(id, job_order_code, position_title)'
+            .from('placements').select(
+              '*, candidates(id, nip, full_name).match(userBranchId ? { branch_id: userBranchId } : {}), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name)), branches(id, name, provinces(name)), job_orders(id, job_order_code, position_title)'
             )
             .order('created_at', { ascending: false }),
           supabase
-            .from('pkwt_contracts')
-            .select(
-              '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city, email), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name)), branches(id, name, provinces(name)), job_orders(id, job_order_code, position_title)'
+            .from('pkwt_contracts').select(
+              '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city, email).match(userBranchId ? { branch_id: userBranchId } : {}), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name)), branches(id, name, provinces(name)), job_orders(id, job_order_code, position_title)'
             )
             .order('created_at', { ascending: false }),
         ]);
@@ -325,9 +325,8 @@ export default function PlacementPkwtModule({
         setPlacements(plRes.data as unknown as PlacementRecord[]);
       } else if (plRes.error) {
         const fbPl = await supabase
-          .from('placements')
-          .select(
-            '*, candidates(id, nip, full_name), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
+          .from('placements').select(
+            '*, candidates(id, nip, full_name).match(userBranchId ? { branch_id: userBranchId } : {}), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
           )
           .order('created_at', { ascending: false });
         if (fbPl.data) setPlacements(fbPl.data as unknown as PlacementRecord[]);
@@ -337,9 +336,8 @@ export default function PlacementPkwtModule({
         setPkwtList(pkwtRes.data as unknown as PkwtRecord[]);
       } else if (pkwtRes.error) {
         const fbPkwt = await supabase
-          .from('pkwt_contracts')
-          .select(
-            '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city, email), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
+          .from('pkwt_contracts').select(
+            '*, candidates(id, nip, full_name, nik, ktp_number, domicile_address_detail, domicile_city, email).match(userBranchId ? { branch_id: userBranchId } : {}), client_users(id, user_code, user_name), client_sites(id, site_name, provinces(name), branches(name))'
           )
           .order('created_at', { ascending: false });
         if (fbPkwt.data)
