@@ -226,7 +226,7 @@ export default function DashboardClientShell({
         {activeTab === 'job-orders' && <JobOrderReservationModule focusedUserId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />}
 
         {activeTab === 'placement-pkwt' && (
-          <PlacementPkwtModule onNavigateToModule={handleNavigateToModule} />
+          <PlacementPkwtModule focusedReservationId={focusedRecordId} onNavigateToModule={handleNavigateToModule} />
         )}
 
         {activeTab === 'monitoring' && <WorkforceMonitoringModule />}

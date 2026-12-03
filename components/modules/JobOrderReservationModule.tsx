@@ -1867,7 +1867,7 @@ export default function JobOrderReservationModule({
                             {onNavigateToModule && (
                               <button
                                 type="button"
-                                onClick={() => onNavigateToModule('placement-pkwt')}
+                                onClick={() => { if (typeof window !== 'undefined') { window.sessionStorage.setItem('pending_pkwt_reservation_id', resv.id); } onNavigateToModule('placement-pkwt', resv.id); }}
                                 className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
                                 title="Lanjut ke PKWT & Surat Tugas"
                               >
