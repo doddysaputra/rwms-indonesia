@@ -735,6 +735,14 @@ export default function SatpamKtaModule({
     return filtered.map((r: any) => (
       <tr key={r.rowKey} className="hover:bg-slate-50/80">
         <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold">
+  <button
+    type="button"
+    onClick={() => handleOpenCandidateProfile(r)}
+    title="Buka detail profil lengkap di Data Diri & Talent Pool"
+    className="inline-flex items-center gap-1 text-[#9A6351] underline decoration-[#B87A68]/60 underline-offset-4 transition hover:text-[#3B261D] hover:decoration-[#3B261D]"
+  >
+    <span>{r.nip || r.candidate_nip || '-'}</span>
+  </button>
 </td>
         <td className="px-4 py-3">
           <div className="font-semibold text-slate-900">{r.fullName}</div>
