@@ -1,4 +1,5 @@
 'use client';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -981,6 +982,15 @@ export default function CandidateProfileForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {(initialData as any)?.id && (
+        <BodyCheckStakesBadge
+          candidateId={(initialData as any).id}
+          nip={(initialData as any).nip}
+          nik={(initialData as any).nik}
+          fullName={(initialData as any).full_name}
+          detailed={true}
+        />
+      )}
       {/* Header Form & Tombol Cetak Kartu Bukti Pendaftaran */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#B87A68]/20 pb-4">
         <div>

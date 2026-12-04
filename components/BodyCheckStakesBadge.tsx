@@ -183,6 +183,31 @@ export default function BodyCheckStakesBadge({
   }
 
   if (!matchedRecord) {
+    if (detailed) {
+      return (
+        <div className="my-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs text-stone-700">
+          <div className="flex items-center gap-2">
+            <Stethoscope className="h-4 w-4 text-stone-500" />
+            <div>
+              <div className="font-bold text-[#3B261D]">
+                Ringkasan Cek Fisik (Body Check): Belum Diperiksa
+              </div>
+              <div className="text-[11px] text-stone-500">
+                Belum terdapat data pemeriksaan antropometri, tanda vital, mata, THT &amp; gigi.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenBodyCheck}
+            className="rounded-lg bg-[#3B261D] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#523629]"
+          >
+            Input Cek Fisik
+          </button>
+        </div>
+      );
+    }
+
     return (
       <button
         type="button"
@@ -208,36 +233,47 @@ export default function BodyCheckStakesBadge({
 
   if (detailed) {
     return (
-      <div className={`rounded-xl border p-3 text-xs ${badgeStyle}`}>
+      <div className={`my-3 rounded-xl border p-3.5 text-xs ${badgeStyle}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-extrabold">
-            <Stethoscope className="h-3.5 w-3.5" />
+            <Stethoscope className="h-4 w-4 shrink-0" />
             <span>
-              Hasil Cek Fisik: STAKES {stakes} — {matchedRecord.recommendation}
+              Hasil Cek Fisik (Body Check): STAKES {stakes} — {matchedRecord.recommendation}
             </span>
           </div>
           <button
             type="button"
             onClick={handleOpenBodyCheck}
-            className="rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-bold text-[#3B261D] underline hover:bg-white"
+            className="rounded-lg bg-white/90 px-2.5 py-1 text-[11px] font-bold text-[#3B261D] shadow-sm transition hover:bg-white"
           >
             Buka Modul Cek Fisik
           </button>
         </div>
-        <div className="mt-1.5 text-[11px] opacity-90">
-          Tanggal Periksa: <strong>{matchedRecord.exam_date}</strong> • TB/BB:{' '}
-          <strong>
-            {matchedRecord.height_cm ?? '-'} cm / {matchedRecord.weight_kg ?? '-'} kg
-          </strong>{' '}
-          (IMT {matchedRecord.bmi_value ?? '-'} — {matchedRecord.bmi_category ?? '-'}) • Tensi:{' '}
-          <strong>
-            {matchedRecord.systolic_mmhg ?? '-'}/{matchedRecord.diastolic_mmhg ?? '-'} mmHg
-          </strong>{' '}
-          ({matchedRecord.bp_category ?? '-'})
+
+        <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-3">
+          <div className="rounded-lg bg-white/70 px-2.5 py-1.5">
+            <span className="text-stone-500">Tgl Periksa: </span>
+            <strong>{matchedRecord.exam_date}</strong>
+          </div>
+          <div className="rounded-lg bg-white/70 px-2.5 py-1.5">
+            <span className="text-stone-500">TB / BB &amp; IMT: </span>
+            <strong>
+              {matchedRecord.height_cm ?? '-'} cm / {matchedRecord.weight_kg ?? '-'} kg
+            </strong>{' '}
+            ({matchedRecord.bmi_value ?? '-'} • {matchedRecord.bmi_category ?? '-'})
+          </div>
+          <div className="rounded-lg bg-white/70 px-2.5 py-1.5">
+            <span className="text-stone-500">Tensi &amp; Nadi: </span>
+            <strong>
+              {matchedRecord.systolic_mmhg ?? '-'}/{matchedRecord.diastolic_mmhg ?? '-'} mmHg
+            </strong>{' '}
+            ({matchedRecord.bp_category ?? '-'}) • {matchedRecord.pulse_bpm ?? '-'}x/mnt
+          </div>
         </div>
+
         {matchedRecord.notes && (
-          <div className="mt-1 text-[11px] italic opacity-85">
-            Catatan: {matchedRecord.notes}
+          <div className="mt-2 rounded-lg bg-white/60 px-2.5 py-1.5 text-[11px] italic">
+            <strong>Catatan Pemeriksa:</strong> {matchedRecord.notes}
           </div>
         )}
       </div>
