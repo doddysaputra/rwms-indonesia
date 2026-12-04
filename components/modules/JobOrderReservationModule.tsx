@@ -1,5 +1,6 @@
 'use client';
-import BodyCheckStakesWarning, { confirmStakesAction } from '@/components/BodyCheckStakesWarning';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
+import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -1834,7 +1835,7 @@ export default function JobOrderReservationModule({
                           <div className="font-mono text-xs text-stone-500">
                             {resv.candidates?.nip || resv.candidates?.candidate_code || 'Tanpa NIP'}
                           </div>
-                        </td>
+                        <div className="mt-1.5"><BodyCheckStakesBadge candidateId={(resv as any).candidate_id || (resv as any).candidates?.id} nip={(resv as any).candidates?.nip || (resv as any).candidate_nip || (resv as any).nip} nik={(resv as any).candidates?.nik || (resv as any).candidate_nik || (resv as any).nik} fullName={(resv as any).candidates?.full_name || (resv as any).candidate_name || (resv as any).full_name} /></div></td>
                         <td className="px-4 py-3">
                           <div className="font-mono text-xs font-semibold text-stone-700">
                             {resv.job_orders?.job_order_code || '-'}
@@ -1867,7 +1868,7 @@ export default function JobOrderReservationModule({
                         </td>
                         <td className="px-4 py-3 text-stone-600">
                           {resv.notes || '-'}
-                        </td>
+                        <BodyCheckTableNote candidateId={(resv as any).candidate_id || (resv as any).candidates?.id} nip={(resv as any).candidates?.nip || (resv as any).candidate_nip || (resv as any).nip} nik={(resv as any).candidates?.nik || (resv as any).candidate_nik || (resv as any).nik} fullName={(resv as any).candidates?.full_name || (resv as any).candidate_name || (resv as any).full_name} /></td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1">
                             {onNavigateToModule && (

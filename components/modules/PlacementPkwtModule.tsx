@@ -1,4 +1,6 @@
 'use client';
+import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -989,7 +991,7 @@ export default function PlacementPkwtModule({
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-stone-700">
                       {row.surat_tugas_number || '-'}
-                    </td>
+                    <div className="mt-1"><BodyCheckStakesBadge candidateId={(row as any).candidate_id || (row as any).candidates?.id} nip={(row as any).candidates?.nip || (row as any).nip} nik={(row as any).candidates?.nik || (row as any).nik} fullName={(row as any).candidates?.full_name || (row as any).full_name} /></div><BodyCheckTableNote candidateId={(row as any).candidate_id || (row as any).candidates?.id} nip={(row as any).candidates?.nip || (row as any).nip} nik={(row as any).candidates?.nik || (row as any).nik} fullName={(row as any).candidates?.full_name || (row as any).full_name} /></td>
                     <td className="px-4 py-3">
                       <div className="font-mono text-xs font-bold text-[#3B261D]">
                         {onNavigateToModule ? (

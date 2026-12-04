@@ -313,3 +313,122 @@ export default function BodyCheckStakesWarning({
     </div>
   );
 }
+
+export function BodyCheckTableNote({
+  candidateId,
+  nip,
+  nik,
+  fullName,
+}: {
+  candidateId?: string | null;
+  nip?: string | null;
+  nik?: string | null;
+  fullName?: string | null;
+}) {
+  const [recordMap, setRecordMap] = useState<BodyCheckRecordMap>(
+    () => ({ ...latestByCandidateCache })
+  );
+  const [ready, setReady] = useState<boolean>(cacheInitialized);
+
+  useEffect(() => {
+    let active = true;
+    const load = async (force = false) => {
+      const map = await fetchLatestBodyCheckMap(force);
+      if (active) {
+        setRecordMap({ ...map });
+        setReady(true);
+      }
+    };
+    load(false);
+    const onUpdated = () => load(true);
+    window.addEventListener('rwms:body-check-updated', onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('rwms:body-check-updated', onUpdated);
+    };
+  }, []);
+
+  if (!ready) return null;
+
+  const cleanId = String(candidateId || '').trim();
+  let rec: BodyCheckWarningRecord | undefined = cleanId
+    ? recordMap[cleanId]
+    : undefined;
+
+  if (!rec && nip) {
+    const cleanNip = String(nip).trim().toUpperCase();
+    if (cleanNip.length >= 4) {
+      rec = Object.values(recordMap).find(
+        (r) => String(r.candidates?.nip || '').trim().toUpperCase() === cleanNip
+      );
+    }
+  }
+
+  if (!rec && nik) {
+    const digits = String(nik).replace(/\D/g, '');
+    if (digits.length >= 8) {
+      rec = Object.values(recordMap).find(
+        (r) => String(r.candidates?.nik || '').replace(/\D/g, '') === digits
+      );
+    }
+  }
+
+  if (!rec && fullName) {
+    const cleanName = String(fullName).trim().toLowerCase();
+    if (cleanName.length >= 3) {
+      rec = Object.values(recordMap).find(
+        (r) =>
+          String(r.candidates?.full_name || '')
+            .trim()
+            .toLowerCase() === cleanName
+      );
+    }
+  }
+
+  if (!rec || Number(rec.overall_stakes) < 3) {
+    return null;
+  }
+
+  const isStakes4 = Number(rec.overall_stakes) >= 4;
+
+  const handleOpenBodyCheck = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (typeof window === 'undefined') return;
+    window.sessionStorage.setItem('rwms_body_check_candidate_id', rec!.candidate_id);
+    window.dispatchEvent(
+      new CustomEvent('rwms:navigate', {
+        detail: { tab: 'body-check', recordId: rec!.candidate_id },
+      })
+    );
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleOpenBodyCheck}
+      title="Klik untuk membuka detail pemeriksaan fisik di modul Cek Fisik"
+      className={`mt-1.5 flex w-full max-w-xs flex-col items-start rounded-lg border px-2.5 py-1.5 text-left text-[11px] leading-snug transition ${
+        isStakes4
+          ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100'
+          : 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
+      }`}
+    >
+      <span className="inline-flex items-center gap-1 font-extrabold">
+        {isStakes4 ? (
+          <AlertOctagon className="h-3 w-3 shrink-0 text-red-600" />
+        ) : (
+          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+        )}
+        <span>
+          {isStakes4
+            ? 'PERINGATAN STAKES 4 — Tidak Direkomendasikan'
+            : 'PERHATIAN STAKES 3 — Dipertimbangkan'}
+        </span>
+      </span>
+      <span className="mt-0.5 text-[10px] opacity-90">
+        Cek Fisik {rec.exam_date}
+        {rec.notes ? `: "${rec.notes}"` : ` (${rec.bmi_category || '-'}, TD ${rec.systolic_mmhg ?? '-'}/${rec.diastolic_mmhg ?? '-'})`}
+      </span>
+    </button>
+  );
+}

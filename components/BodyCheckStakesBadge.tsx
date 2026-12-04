@@ -28,8 +28,9 @@ export interface BodyCheckSummaryRecord {
   } | null;
 }
 
-interface BodyCheckStakesBadgeProps {
+export interface BodyCheckStakesBadgeProps {
   candidateId?: string | null;
+  nip?: string | null;
   nik?: string | null;
   fullName?: string | null;
   detailed?: boolean;
@@ -82,6 +83,7 @@ function normalizeName(val?: string | null): string {
 
 export default function BodyCheckStakesBadge({
   candidateId,
+  nip,
   nik,
   fullName,
   detailed = false,
@@ -122,6 +124,14 @@ export default function BodyCheckStakesBadge({
       if (byId) return byId;
     }
 
+    const cleanNip = String(nip || '').trim().toUpperCase();
+    if (cleanNip.length >= 4) {
+      const byNip = records.find(
+        (r) => String(r.candidates?.nip || '').trim().toUpperCase() === cleanNip
+      );
+      if (byNip) return byNip;
+    }
+
     const cleanNik = normalizeDigits(nik);
     if (cleanNik.length >= 8) {
       const byNik = records.find(
@@ -139,7 +149,7 @@ export default function BodyCheckStakesBadge({
     }
 
     return null;
-  }, [records, candidateId, nik, fullName]);
+  }, [records, candidateId, nip, nik, fullName]);
 
   const handleOpenBodyCheck = (e: React.MouseEvent) => {
     e.stopPropagation();
