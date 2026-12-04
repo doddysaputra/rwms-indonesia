@@ -1,4 +1,6 @@
 'use client';
+import ApplicantDocumentsSection, { ApplicantDocumentsMap } from '@/components/ApplicantDocumentsSection';
+import ApplicantDocumentsViewer from '@/components/ApplicantDocumentsViewer';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useEffect, useState } from 'react';
@@ -123,6 +125,7 @@ export default function CandidateProfileForm({
   onSaved,
   onCancel,
 }: CandidateProfileFormProps) {
+  const [documentsState, setDocumentsState] = useState<ApplicantDocumentsMap>({});
   const supabase = createClient();
 
   const [existingId, setExistingId] = useState<string | null>(
@@ -982,7 +985,7 @@ export default function CandidateProfileForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      {(initialData as any)?.id && (
+            {(initialData as any)?.id && (
         <BodyCheckStakesBadge
           candidateId={(initialData as any).id}
           nip={(initialData as any).nip}
@@ -1871,7 +1874,37 @@ export default function CandidateProfileForm({
           </button>
         )}
 
-        <button
+                            {/* POIN 6: UPLOAD 14 DOKUMEN PERSYARATAN (HANYA UNTUK AKUN PELAMAR) */}
+          {(!userRole || ['APPLICANT', 'CANDIDATE', 'PELAMAR'].includes(String(userRole).trim().toUpperCase())) && (
+            <ApplicantDocumentsSection
+              userRole={userRole}
+              candidateId={(initialData as any)?.id}
+              userId={(initialData as any)?.user_id}
+              email={(initialData as any)?.email}
+              nik={(initialData as any)?.nik}
+              fullName={(initialData as any)?.full_name}
+              value={Object.keys(documentsState).length > 0 ? documentsState : ((initialData as any)?.documents || {})}
+              onChange={(nextDocs) => setDocumentsState(nextDocs)}
+            />
+          )}
+
+          {/* VIEW & DOWNLOAD DOKUMEN KHUSUS AKSES RECRUITER / MANAJEMEN */}
+          {Boolean(userRole) &&
+            !['APPLICANT', 'CANDIDATE', 'PELAMAR'].includes(String(userRole).trim().toUpperCase()) &&
+            (initialData as any)?.id && (
+              <ApplicantDocumentsViewer
+                userRole={userRole}
+                candidateId={(initialData as any).id}
+                userId={(initialData as any).user_id}
+                nik={(initialData as any).nik}
+                email={(initialData as any).email}
+                fullName={(initialData as any).full_name}
+                nip={(initialData as any).nip}
+                initialDocuments={Object.keys(documentsState).length > 0 ? documentsState : (initialData as any).documents}
+              />
+            )}
+
+          <button
           type="submit"
           disabled={saving}
           className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#B87A68] to-[#9E6250] px-6 py-3 text-xs font-extrabold text-white shadow-md shadow-[#B87A68]/25 transition hover:brightness-105 disabled:opacity-50"
