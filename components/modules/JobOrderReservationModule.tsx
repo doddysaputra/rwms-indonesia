@@ -1,4 +1,5 @@
 'use client';
+import BodyCheckStakesWarning, { confirmStakesAction } from '@/components/BodyCheckStakesWarning';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -1418,7 +1419,8 @@ export default function JobOrderReservationModule({
                 </span>
               </label>
 
-              <button
+              <BodyCheckStakesWarning candidateIds={[selectedCandidateId]} contextLabel="reservasi Job Order" />
+            <button
                 type="submit"
                 disabled={submitting || (!isInternalBuffer && !clientUserId)}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#3B261D] px-5 py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#523629] disabled:opacity-50"
@@ -1779,7 +1781,8 @@ export default function JobOrderReservationModule({
             </div>
 
             <div className="flex justify-end">
-              <button
+              <BodyCheckStakesWarning candidateIds={[selectedCandidateId]} contextLabel="reservasi Job Order" />
+            <button
                 type="submit"
                 disabled={submitting || !selectedJobOrderId || !selectedCandidateId}
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
