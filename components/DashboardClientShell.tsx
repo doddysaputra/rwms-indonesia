@@ -7,6 +7,7 @@ import OverviewModule from '@/components/modules/OverviewModule';
 import TalentPoolModule from '@/components/modules/TalentPoolModule';
 import BankAccountModule from '@/components/modules/BankAccountModule';
 import SatpamKtaModule from '@/components/modules/SatpamKtaModule';
+import BodyCheckModule from '@/components/modules/BodyCheckModule';
 import CandidateLicenseModule from '@/components/modules/CandidateLicenseModule';
 import VacancyScreeningModule from '@/components/modules/VacancyScreeningModule';
 import ClientUserModule from '@/components/modules/ClientUserModule';
@@ -26,6 +27,7 @@ import {
   LayoutDashboard,
   LogOut,
   ShieldAlert,
+  Stethoscope,
   ShieldCheck,
   UserCog,
   Users,
@@ -43,7 +45,7 @@ type TabKey =
   | 'talent-pool'
   | 'bank-accounts'
   | 'satpam-kta'
-  | 'licenses'
+  | 'body-check' | 'licenses'
   | 'screening'
   | 'client-users'
   | 'area-branch'
@@ -61,6 +63,7 @@ const NAV_TABS: Array<{
   { key: 'talent-pool', label: 'Data Diri & Talent Pool', icon: Users },
   { key: 'bank-accounts', label: 'Modul Rekening', icon: CreditCard },
   { key: 'satpam-kta', label: 'KTA Satpam', icon: ShieldCheck },
+  { key: 'body-check', label: 'Cek Fisik', icon: Stethoscope },
   { key: 'licenses', label: 'Lisensi & Samapta', icon: ShieldAlert },
   { key: 'screening', label: 'Screening Pelamar', icon: ClipboardCheck },
   { key: 'client-users', label: 'Database User', icon: Building2 },
@@ -293,6 +296,14 @@ export default function DashboardClientShell({
             userRole={effectiveRole}
             userBranchId={userBranchId}
             focusedCandidateId={focusedRecordId}
+            onNavigateToModule={handleNavigateToModule}
+          />
+        )}
+
+        {activeTab === 'body-check' && (
+          <BodyCheckModule
+            userRole={effectiveRole}
+            userBranchId={userBranchId}
             onNavigateToModule={handleNavigateToModule}
           />
         )}
