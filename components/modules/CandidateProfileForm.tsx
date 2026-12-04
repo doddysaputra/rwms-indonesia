@@ -1863,17 +1863,7 @@ export default function CandidateProfileForm({
 
       {/* Tombol Simpan / Update */}
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#B87A68]/20 pt-4">
-        {canPrintCard && (
-          <button
-            type="button"
-            onClick={() => setShowCardModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#8F9E8B] bg-[#EDF3EC] px-5 py-3 text-xs font-extrabold text-[#3B261D] transition hover:bg-[#6B8068] hover:text-white"
-          >
-            <QrCode className="h-4 w-4" />
-            <span>Cetak Kartu Bukti Pendaftaran</span>
-          </button>
-        )}
-
+        
                             {/* POIN 6: UPLOAD 14 DOKUMEN PERSYARATAN (HANYA UNTUK AKUN PELAMAR) */}
           {(!userRole || ['APPLICANT', 'CANDIDATE', 'PELAMAR'].includes(String(userRole).trim().toUpperCase())) && (
             <ApplicantDocumentsSection

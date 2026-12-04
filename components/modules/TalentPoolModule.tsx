@@ -1,4 +1,5 @@
 'use client';
+import ApplicantDocumentsViewer from '@/components/ApplicantDocumentsViewer';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useCallback, useEffect, useState } from 'react';

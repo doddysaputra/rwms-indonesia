@@ -1,4 +1,5 @@
 'use client';
+import { createPortal } from 'react-dom';
 
 import { createClient } from '@/lib/supabase/client';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -164,8 +165,9 @@ export default function ApplicantRegistrationCardModal({
   })();
   // CARD_VACANCY_SYNC_END
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
       <div className="w-full max-w-2xl rounded-3xl border border-[#B87A68]/30 bg-[#FDF8F3] p-6 shadow-2xl">
         {/* Kontrol Atas (Disembunyikan saat Print) */}
         <div className="mb-4 flex items-center justify-between border-b border-[#B87A68]/20 pb-3 print:hidden">
@@ -322,5 +324,5 @@ export default function ApplicantRegistrationCardModal({
         </div>
       </div>
     </div>
-  );
+  , document.body);
 }
