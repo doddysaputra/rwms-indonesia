@@ -1,4 +1,6 @@
 'use client';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
+import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -699,7 +701,7 @@ export default function CandidateLicenseModule({
                             Buka Profil Lengkap &rarr;
                           </div>
                         </button>
-                      </td>
+                      <div className="mt-1"><BodyCheckStakesBadge candidateId={(row as any).candidate_id || (row as any).candidates?.id || (row as any).id} nip={(row as any).candidates?.nip || (row as any).candidate_nip || (row as any).nip} nik={(row as any).candidates?.nik || (row as any).candidate_nik || (row as any).nik} fullName={(row as any).candidates?.full_name || (row as any).candidate_name || (row as any).full_name} /></div><BodyCheckTableNote candidateId={(row as any).candidate_id || (row as any).candidates?.id || (row as any).id} nip={(row as any).candidates?.nip || (row as any).candidate_nip || (row as any).nip} nik={(row as any).candidates?.nik || (row as any).candidate_nik || (row as any).nik} fullName={(row as any).candidates?.full_name || (row as any).candidate_name || (row as any).full_name} /></td>
 
                       <td className="px-4 py-3">
                         {simNum || simExp ? (

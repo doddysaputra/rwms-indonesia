@@ -1,4 +1,6 @@
 'use client';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
+import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -452,7 +454,7 @@ export default function WorkforceMonitoringModule({ userRole = 'SUPER_ADMIN', us
                         <div className="font-semibold text-stone-900">
                           {pl.candidates?.full_name || '-'}
                         </div>
-                      </td>
+                      <div className="mt-1"><BodyCheckStakesBadge candidateId={(pl as any).candidate_id || (pl as any).candidates?.id || (pl as any).id} nip={(pl as any).candidates?.nip || (pl as any).candidate_nip || (pl as any).nip} nik={(pl as any).candidates?.nik || (pl as any).candidate_nik || (pl as any).nik} fullName={(pl as any).candidates?.full_name || (pl as any).candidate_name || (pl as any).full_name} /></div><BodyCheckTableNote candidateId={(pl as any).candidate_id || (pl as any).candidates?.id || (pl as any).id} nip={(pl as any).candidates?.nip || (pl as any).candidate_nip || (pl as any).nip} nik={(pl as any).candidates?.nik || (pl as any).candidate_nik || (pl as any).nik} fullName={(pl as any).candidates?.full_name || (pl as any).candidate_name || (pl as any).full_name} /></td>
                       <td className="px-4 py-3 font-medium text-stone-700">
                         {resolvePlacementLocation(pl)}
                       </td>
@@ -660,7 +662,7 @@ export default function WorkforceMonitoringModule({ userRole = 'SUPER_ADMIN', us
                           {l.candidates?.full_name || '-'}
                         </div>
                         <div className="text-[11px] text-stone-500">{locText}</div>
-                      </td>
+                      <div className="mt-1"><BodyCheckStakesBadge candidateId={(l as any).candidate_id || (l as any).candidates?.id || (l as any).id} nip={(l as any).candidates?.nip || (l as any).candidate_nip || (l as any).nip} nik={(l as any).candidates?.nik || (l as any).candidate_nik || (l as any).nik} fullName={(l as any).candidates?.full_name || (l as any).candidate_name || (l as any).full_name} /></div><BodyCheckTableNote candidateId={(l as any).candidate_id || (l as any).candidates?.id || (l as any).id} nip={(l as any).candidates?.nip || (l as any).candidate_nip || (l as any).nip} nik={(l as any).candidates?.nik || (l as any).candidate_nik || (l as any).nik} fullName={(l as any).candidates?.full_name || (l as any).candidate_name || (l as any).full_name} /></td>
                       <td className="px-3 py-2.5 font-medium text-stone-700">
                         {CATEGORY_LABELS[l.category] || l.category}
                       </td>
