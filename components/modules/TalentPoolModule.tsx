@@ -1,4 +1,5 @@
 'use client';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -508,7 +509,7 @@ export default function TalentPoolModule({
                       <td className="px-4 py-3 font-semibold text-stone-900">
                         <div className="flex items-center gap-2">
                                 <User className="h-4 w-4 text-[#B87A68]" />
-                          <span>{cand.full_name}</span>
+                          <span>{cand.full_name}<span className="mt-1 block"><BodyCheckStakesBadge candidateId={(cand as any).id} nik={(cand as any).nik} fullName={(cand as any).full_name} /></span></span>
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-stone-700">

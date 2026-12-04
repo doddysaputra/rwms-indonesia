@@ -1,4 +1,5 @@
 'use client';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';

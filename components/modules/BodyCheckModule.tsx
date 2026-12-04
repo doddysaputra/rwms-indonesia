@@ -492,6 +492,15 @@ export default function BodyCheckModule({
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const preselectId = window.sessionStorage.getItem('rwms_body_check_candidate_id');
+    if (preselectId) {
+      setCandidateId(preselectId);
+      window.sessionStorage.removeItem('rwms_body_check_candidate_id');
+    }
+  }, [candidates]);
+
   const handleOpenCandidateProfile = (targetCandId: string) => {
     if (!targetCandId) return;
     if (typeof window !== 'undefined') {
@@ -749,6 +758,7 @@ export default function BodyCheckModule({
       setSuccessMsg(
         `Hasil Cek Fisik (${decision.badgeText} — ${decision.recommendation}) berhasil disimpan.`
       );
+      if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
       resetForm();
       await loadData();
     } finally {
@@ -762,6 +772,7 @@ export default function BodyCheckModule({
       setErrorMsg(error.message);
       return;
     }
+    if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
     setSuccessMsg('Data pemeriksaan fisik dihapus.');
     await loadData();
   };
