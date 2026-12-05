@@ -517,7 +517,7 @@ export default function TalentPoolModule({
                         {cand.ktp_number || cand.nik || '-'}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-700">
-                        {cand.last_education || '-'}
+                        {(cand.last_education || cand.education) || '-'}
                       </td>
                       <td className="px-4 py-3 text-xs text-stone-700">
                         {cand.domicile_city || cand.ktp_city || '-'}

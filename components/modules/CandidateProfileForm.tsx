@@ -227,6 +227,15 @@ export default function CandidateProfileForm({
         patch.applied_vacancies = Array.from(new Set([...existingArr, extractedVacCode]));
       }
 
+            // SYNC_EDUCATION_COLUMNS: Pastikan education & last_education selalu selaras
+      const eduVal = String(targetRow.education || targetRow.last_education || '').trim();
+      if (eduVal) {
+        if (!targetRow.education) patch.education = eduVal;
+        if ('last_education' in targetRow && !targetRow.last_education) {
+          patch.last_education = eduVal;
+        }
+      }
+
       if (Object.keys(patch).length > 0) {
         await sb.from('candidates').update(patch).eq('id', targetRow.id);
       }
