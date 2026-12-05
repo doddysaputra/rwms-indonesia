@@ -1176,8 +1176,6 @@ export default function CandidateProfileForm({
     branch_label: selectedBranchObj
       ? `${selectedBranchObj.code} - ${selectedBranchObj.name}`
       : null,
-    id: existingId || (initialData as any)?.id || null,
-    email: email || (initialData as any)?.email || null,
     applied_vacancies: appliedVacancyCodes,
     vacancy_code:
       appliedVacancyCodes.length > 0
