@@ -129,7 +129,7 @@ export default function ApplicantRegistrationCardModal({
         if (vacIds.length === 0) return;
 
         const { data: vacs } = await sb
-          .from('vacancies')
+          .from('candidates')
           .select('vacancy_code, position_title, title')
           .in('id', vacIds);
 

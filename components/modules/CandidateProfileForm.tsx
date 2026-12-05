@@ -190,7 +190,7 @@ export default function CandidateProfileForm({
       let vacRow: any = null;
       if (extractedVacCode) {
         const { data: vByCode } = await sb
-          .from('vacancies')
+          .from('candidates')
           .select('*')
           .eq('vacancy_code', extractedVacCode)
           .limit(1)
@@ -199,7 +199,7 @@ export default function CandidateProfileForm({
       }
       if (!vacRow && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawVacValue)) {
         const { data: vById } = await sb
-          .from('vacancies')
+          .from('candidates')
           .select('*')
           .eq('id', rawVacValue)
           .limit(1)
