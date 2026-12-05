@@ -177,7 +177,18 @@ export default function CandidateProfileForm({
         patch.email = authUser.email;
       }
 
-      const cleanVac = String(vacancyCodeArg || '').trim().toUpperCase();
+      let rawVac = String(vacancyCodeArg || '').trim();
+      if (!rawVac && typeof document !== 'undefined') {
+        const selects = Array.from(document.querySelectorAll('select'));
+        for (const sel of selects) {
+          const val = String((sel as HTMLSelectElement).value || '').trim();
+          if (/^VAC-\d{4}-\d+/i.test(val)) {
+            rawVac = val;
+            break;
+          }
+        }
+      }
+      const cleanVac = rawVac.toUpperCase();
       if (cleanVac && cleanVac !== 'ALL' && cleanVac !== 'UMUM') {
         const existingArr = Array.isArray(targetRow.applied_vacancies) ? targetRow.applied_vacancies : [];
         patch.applied_vacancies = Array.from(new Set([...existingArr, cleanVac]));
@@ -975,7 +986,6 @@ export default function CandidateProfileForm({
     const payload: Record<string, unknown> = {
         auth_user_id: authUserId,
         full_name: fullName.trim().toUpperCase(),
-        documents: Object.keys(documentsState).length > 0 ? documentsState : ((initialData as any)?.documents || {}),
         photo_url: photoUrl || null,
         gender,
         birth_place: birthPlace.trim().toUpperCase() || null,
@@ -1053,7 +1063,7 @@ export default function CandidateProfileForm({
 
         if (updated?.nip) setNip(String(updated.nip));
         await syncKtaRecordFromProfile(payload);
-        await syncPortalCandidateExtras(supabase, (formData as any)?.email || (initialData as any)?.email || '', (formData as any)?.nik || (initialData as any)?.nik || '', (props as any)?.selectedVacancyCode || (props as any)?.vacancyCode || null);
+        await syncPortalCandidateExtras(supabase, email || (initialData as any)?.email || '', nik || (initialData as any)?.nik || '', selectedVacancyCode || null);
       onSuccess?.(updated, true);
         onSaved?.();
       } else {
@@ -1084,7 +1094,7 @@ export default function CandidateProfileForm({
           );
         }
 
-        await syncPortalCandidateExtras(supabase, (formData as any)?.email || (initialData as any)?.email || '', (formData as any)?.nik || (initialData as any)?.nik || '', (props as any)?.selectedVacancyCode || (props as any)?.vacancyCode || null);
+        await syncPortalCandidateExtras(supabase, email || (initialData as any)?.email || '', nik || (initialData as any)?.nik || '', selectedVacancyCode || null);
       onSuccess?.(inserted, false);
         onSaved?.();
       }
@@ -1102,7 +1112,6 @@ export default function CandidateProfileForm({
   const cardPreviewData: ApplicantCardData = {
     nip: nip || 'MENUNGGU-NIP',
     full_name: fullName.toUpperCase(),
-        documents: Object.keys(documentsState).length > 0 ? documentsState : ((initialData as any)?.documents || {}),
     nik,
     birth_place: birthPlace.toUpperCase(),
     birth_date: birthDate,
