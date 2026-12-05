@@ -25,6 +25,11 @@ export async function POST(request: Request) {
       );
     }
 
+    const cleanSiteLabel =
+      String(siteName || '')
+        .replace(/^[\s\-•]+/, '')
+        .trim() || 'Penempatan Operasional Cabang';
+
     const docRef = suratTugasNumber || pkwtNumber || '-';
     const subject = `Surat Tugas & PKWT [${docRef}] - PT. Bani Ismail Indonesia`;
     const htmlBody = `
@@ -36,7 +41,7 @@ export async function POST(request: Request) {
           <tr><td style="padding: 6px; font-weight: bold;">Nomor PKWT</td><td style="padding: 6px;">: ${pkwtNumber || '-'}</td></tr>
           <tr><td style="padding: 6px; font-weight: bold;">Nomor Surat Tugas</td><td style="padding: 6px;">: ${suratTugasNumber || '-'}</td></tr>
           <tr><td style="padding: 6px; font-weight: bold;">Mitra / Skema</td><td style="padding: 6px;">: ${clientName || 'PT. Bani Ismail Indonesia'}</td></tr>
-          <tr><td style="padding: 6px; font-weight: bold;">Lokasi / Posisi</td><td style="padding: 6px;">: ${siteName || '-'}</td></tr>
+          <tr><td style="padding: 6px; font-weight: bold;">Lokasi / Posisi</td><td style="padding: 6px;">: ${cleanSiteLabel}</td></tr>
           <tr><td style="padding: 6px; font-weight: bold;">Periode Kontrak</td><td style="padding: 6px;">: ${startDate || '-'} s/d ${endDate || 'Selesai'}</td></tr>
         </table>
         <p>Silakan melapor kepada koordinator lapangan / cabang operasional sesuai jadwal yang telah ditentukan.</p>
