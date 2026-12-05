@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { invalidateBodyCheckBadgeCache } from '@/components/BodyCheckStakesBadge';
+import { invalidateBodyCheckWarningCache } from '@/components/BodyCheckStakesWarning';
 import {
   Activity,
   AlertCircle,
@@ -758,7 +760,7 @@ export default function BodyCheckModule({
       setSuccessMsg(
         `Hasil Cek Fisik (${decision.badgeText} — ${decision.recommendation}) berhasil disimpan.`
       );
-      if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
+      invalidateBodyCheckBadgeCache(); invalidateBodyCheckWarningCache(); if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
       resetForm();
       await loadData();
     } finally {
@@ -772,7 +774,7 @@ export default function BodyCheckModule({
       setErrorMsg(error.message);
       return;
     }
-    if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
+    invalidateBodyCheckBadgeCache(); invalidateBodyCheckWarningCache(); if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
     setSuccessMsg('Data pemeriksaan fisik dihapus.');
     await loadData();
   };

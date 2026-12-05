@@ -38,11 +38,29 @@ export interface BodyCheckStakesBadgeProps {
 }
 
 let cachedRecords: BodyCheckSummaryRecord[] | null = null;
+let cachedAtMs = 0;
 let inflightPromise: Promise<BodyCheckSummaryRecord[]> | null = null;
+const CACHE_TTL_MS = 3000;
+
+export function invalidateBodyCheckBadgeCache(): void {
+  cachedRecords = null;
+  cachedAtMs = 0;
+}
+
+if (typeof window !== 'undefined') {
+  const win = window as unknown as { __rwmsBodyCheckBadgeListenerAttached?: boolean };
+  if (!win.__rwmsBodyCheckBadgeListenerAttached) {
+    win.__rwmsBodyCheckBadgeListenerAttached = true;
+    window.addEventListener('rwms:body-check-updated', () => {
+      invalidateBodyCheckBadgeCache();
+    });
+  }
+}
 
 async function loadBodyCheckSummaries(forceRefresh = false): Promise<BodyCheckSummaryRecord[]> {
-  if (cachedRecords && !forceRefresh) {
-    return cachedRecords;
+  const isFresh = cachedRecords !== null && Date.now() - cachedAtMs < CACHE_TTL_MS;
+  if (isFresh && !forceRefresh) {
+    return cachedRecords!;
   }
   if (inflightPromise && !forceRefresh) {
     return inflightPromise;
@@ -64,6 +82,7 @@ async function loadBodyCheckSummaries(forceRefresh = false): Promise<BodyCheckSu
       }
 
       cachedRecords = data as unknown as BodyCheckSummaryRecord[];
+      cachedAtMs = Date.now();
       return cachedRecords;
     } finally {
       inflightPromise = null;

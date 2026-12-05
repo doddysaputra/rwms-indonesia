@@ -35,12 +35,31 @@ type BodyCheckRecordMap = Record<string, BodyCheckWarningRecord>;
 
 let latestByCandidateCache: BodyCheckRecordMap = {};
 let cacheInitialized = false;
+let warnCachedAtMs = 0;
 let fetchInflight: Promise<BodyCheckRecordMap> | null = null;
+const WARN_CACHE_TTL_MS = 3000;
+
+export function invalidateBodyCheckWarningCache(): void {
+  latestByCandidateCache = {};
+  cacheInitialized = false;
+  warnCachedAtMs = 0;
+}
+
+if (typeof window !== 'undefined') {
+  const win = window as unknown as { __rwmsBodyCheckWarnListenerAttached?: boolean };
+  if (!win.__rwmsBodyCheckWarnListenerAttached) {
+    win.__rwmsBodyCheckWarnListenerAttached = true;
+    window.addEventListener('rwms:body-check-updated', () => {
+      invalidateBodyCheckWarningCache();
+    });
+  }
+}
 
 async function fetchLatestBodyCheckMap(
   force = false
 ): Promise<BodyCheckRecordMap> {
-  if (cacheInitialized && !force) {
+  const isFresh = cacheInitialized && Date.now() - warnCachedAtMs < WARN_CACHE_TTL_MS;
+  if (isFresh && !force) {
     return latestByCandidateCache;
   }
   if (fetchInflight && !force) {
