@@ -88,6 +88,56 @@ export default function ApplicantRegistrationCardModal({
   data,
   onClose,
 }: {
+  // AUTO_RESOLVE_CARD_VACANCY: Pastikan kode lowongan (VAC-XXXX-XXXX) selalu tampil pada kartu pendaftaran
+  const [resolvedVacancyText, setResolvedVacancyText] = useState<string>('');
+  useEffect(() => {
+    let active = true;
+    const fetchCardVacancy = async () => {
+      try {
+        const d: any = typeof data !== 'undefined' ? data : {};
+        const existingVac = String(d?.vacancyLabel || d?.vacancyCode || '').trim();
+        if (/VAC-\d{4}-\d+/i.test(existingVac)) {
+          if (active) setResolvedVacancyText(existingVac);
+          return;
+        }
+        const sb = createClient();
+        const nikVal = String(d?.nik || '').trim();
+        const phoneVal = String(d?.phone || '').trim();
+        let appQuery = sb.from('applicants').select('vacancy_id').order('created_at', { ascending: false }).limit(2);
+        if (nikVal && nikVal !== '-') {
+          appQuery = appQuery.eq('nik', nikVal);
+        } else if (phoneVal && phoneVal !== '-') {
+          appQuery = appQuery.eq('phone', phoneVal);
+        } else {
+          return;
+        }
+        const { data: apps } = await appQuery;
+        const vacIds = Array.from(new Set((apps || []).map((a: any) => a.vacancy_id).filter(Boolean)));
+        if (vacIds.length === 0) return;
+
+        const { data: vacs } = await sb
+          .from('vacancies')
+          .select('vacancy_code, position_title, title')
+          .in('id', vacIds);
+
+        const labels = (vacs || [])
+          .map((v: any) => {
+            const code = String(v.vacancy_code || '').trim();
+            const title = String(v.position_title || v.title || '').trim();
+            return code && title ? `${code} (${title})` : code || title;
+          })
+          .filter(Boolean);
+
+        if (active && labels.length > 0) {
+          setResolvedVacancyText(labels.join(', '));
+        }
+      } catch {
+        // Abaikan error non-blocking
+      }
+    };
+    fetchCardVacancy();
+    return () => { active = false; };
+  }, [data]);
   data: ApplicantCardData;
   onClose: () => void;
 }) {
