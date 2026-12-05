@@ -524,12 +524,12 @@ function PortalInnerContent() {
       const session = sessionData.session;
 
       if (!session) {
-        const nextPath = initialVacancy
-          ? `/portal?vacancy=${encodeURIComponent(initialVacancy)}`
-          : '/portal';
-        router.replace(
-          `/auth/login?mode=register&next=${encodeURIComponent(nextPath)}`
-        );
+        const targetLoginUrl = initialVacancy
+          ? `/auth/login?next=${encodeURIComponent(
+              `/portal?vacancy=${encodeURIComponent(initialVacancy)}`
+            )}`
+          : '/auth/login';
+        window.location.replace(targetLoginUrl);
         return;
       }
 
@@ -660,8 +660,7 @@ function PortalInnerContent() {
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
-    router.push('/');
-    router.refresh();
+    window.location.assign('/auth/login');
   };
 
   if (checkingAuth) {
