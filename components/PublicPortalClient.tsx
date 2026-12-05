@@ -537,6 +537,35 @@ function PortalInnerContent() {
       activeEmail = email;
       const metaName = String(session.user.user_metadata?.full_name || '');
 
+      let resolvedRole = '';
+      if (session.user.id) {
+        const { data: profById } = await supabase
+          .from('user_profiles')
+          .select('role')
+          .eq('id', session.user.id)
+          .maybeSingle();
+        resolvedRole = String(profById?.role || '').toUpperCase().trim();
+      }
+      if (!resolvedRole && email) {
+        const { data: profByEmail } = await supabase
+          .from('user_profiles')
+          .select('role')
+          .ilike('email', email.trim())
+          .maybeSingle();
+        resolvedRole = String(profByEmail?.role || '').toUpperCase().trim();
+      }
+
+      const isApplicantRole =
+        !resolvedRole ||
+        resolvedRole === 'PELAMAR' ||
+        resolvedRole === 'APPLICANT' ||
+        resolvedRole === 'CANDIDATE';
+
+      if (!isApplicantRole) {
+        router.replace('/dashboard');
+        return;
+      }
+
       if (mounted) {
         setUserEmail(email);
         setUserFullName(metaName);

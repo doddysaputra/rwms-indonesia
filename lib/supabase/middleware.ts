@@ -51,5 +51,34 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  if (user && request.nextUrl.pathname.startsWith('/portal')) {
+    let role = '';
+    const { data: profById } = await supabase
+      .from('user_profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+    role = String(profById?.role || '').toUpperCase().trim();
+
+    if (!role && user.email) {
+      const { data: profByEmail } = await supabase
+        .from('user_profiles')
+        .select('role')
+        .ilike('email', user.email.trim())
+        .maybeSingle();
+      role = String(profByEmail?.role || '').toUpperCase().trim();
+    }
+
+    const isApplicantRole =
+      !role || role === 'PELAMAR' || role === 'APPLICANT' || role === 'CANDIDATE';
+
+    if (!isApplicantRole) {
+      const url = request.nextUrl.clone();
+      url.pathname = '/dashboard';
+      url.search = '';
+      return NextResponse.redirect(url);
+    }
+  }
+
   return supabaseResponse;
 }

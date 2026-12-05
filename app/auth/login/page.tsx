@@ -216,6 +216,8 @@ const initialMode =
 
           if (isApplicantRole) {
             targetPath = nextUrl.startsWith('/portal') ? nextUrl : '/portal';
+          } else {
+            targetPath = nextUrl.startsWith('/dashboard') ? nextUrl : '/dashboard';
           }
         }
 
