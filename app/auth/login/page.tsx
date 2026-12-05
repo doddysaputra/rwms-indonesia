@@ -179,7 +179,7 @@ const initialMode =
     setLoading(true);
     try {
       if (mode === 'login') {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data: authData, error } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
         });
@@ -193,8 +193,35 @@ const initialMode =
           return;
         }
 
-        router.push(nextUrl);
-        router.refresh();
+        let targetPath = nextUrl;
+        if (authData?.user?.id) {
+          const { data: profById } = await supabase
+            .from('user_profiles')
+            .select('role')
+            .eq('id', authData.user.id)
+            .maybeSingle();
+
+          let role = String(profById?.role || '').toUpperCase().trim();
+          if (!role && authData.user.email) {
+            const { data: profByEmail } = await supabase
+              .from('user_profiles')
+              .select('role')
+              .ilike('email', authData.user.email.trim())
+              .maybeSingle();
+            role = String(profByEmail?.role || '').toUpperCase().trim();
+          }
+
+          const isApplicantRole =
+            !role || role === 'PELAMAR' || role === 'APPLICANT' || role === 'CANDIDATE';
+
+          if (isApplicantRole) {
+            targetPath = nextUrl.startsWith('/portal') ? nextUrl : '/portal';
+          }
+        }
+
+        setRedirecting(true);
+        window.location.assign(targetPath);
+        return;
       } else {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
@@ -212,9 +239,10 @@ const initialMode =
         }
 
         if (data.session) {
-  router.push(nextUrl.startsWith('/portal') ? nextUrl : '/portal');
-  router.refresh();
-} else {
+          setRedirecting(true);
+          window.location.assign(nextUrl.startsWith('/portal') ? nextUrl : '/portal');
+          return;
+        } else {
           setSuccessMsg(
             'Akun berhasil didaftarkan. Silakan periksa email Anda untuk verifikasi sebelum masuk.'
           );
