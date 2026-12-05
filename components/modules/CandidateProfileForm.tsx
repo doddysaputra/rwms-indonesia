@@ -127,7 +127,7 @@ export default function CandidateProfileForm({
 }: CandidateProfileFormProps) {
   const [documentsState, setDocumentsState] = useState<ApplicantDocumentsMap>({});
 
-  // PORTAL_POST_SAVE_SYNC: Simpan documents & tautkan vacancy_id + branch_id + position_id pada applicants
+    // PORTAL_POST_SAVE_SYNC: Simpan documents & tautkan vacancy_id + branch_id + position_id pada applicants
   const syncPortalCandidateExtras = async (
     sb: any,
     fallbackEmail: string,
@@ -166,6 +166,50 @@ export default function CandidateProfileForm({
       const { data: authRes } = await sb.auth.getUser();
       const authUser = authRes?.user;
 
+      // Baca nilai dropdown lowongan di /portal (baik UUID vacancy.id maupun kode VAC-XXXX-XXXX)
+      let rawVacValue = String(vacancyCodeArg || '').trim();
+      let extractedVacCode = '';
+      if (/^VAC-\d{4}-\d+/i.test(rawVacValue)) {
+        extractedVacCode = rawVacValue.toUpperCase();
+      }
+
+      if (!rawVacValue && typeof document !== 'undefined') {
+        const selects = Array.from(document.querySelectorAll('select')) as HTMLSelectElement[];
+        for (const sel of selects) {
+          const optText = String(sel.options[sel.selectedIndex]?.text || '').trim();
+          const optVal = String(sel.value || '').trim();
+          const vacMatch = optText.match(/\b(VAC-\d{4}-\d+)\b/i) || optVal.match(/\b(VAC-\d{4}-\d+)\b/i);
+          if (vacMatch) {
+            extractedVacCode = vacMatch[1].toUpperCase();
+            rawVacValue = optVal || extractedVacCode;
+            break;
+          }
+        }
+      }
+
+      let vacRow: any = null;
+      if (extractedVacCode) {
+        const { data: vByCode } = await sb
+          .from('vacancies')
+          .select('*')
+          .eq('vacancy_code', extractedVacCode)
+          .limit(1)
+          .maybeSingle();
+        vacRow = vByCode;
+      }
+      if (!vacRow && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawVacValue)) {
+        const { data: vById } = await sb
+          .from('vacancies')
+          .select('*')
+          .eq('id', rawVacValue)
+          .limit(1)
+          .maybeSingle();
+        vacRow = vById;
+        if (vacRow?.vacancy_code) {
+          extractedVacCode = String(vacRow.vacancy_code).trim().toUpperCase();
+        }
+      }
+
       const patch: Record<string, any> = {};
       if (docsToSave && Object.keys(docsToSave).length > 0) {
         patch.documents = docsToSave;
@@ -176,62 +220,44 @@ export default function CandidateProfileForm({
       if (!targetRow.email && authUser?.email) {
         patch.email = authUser.email;
       }
-
-      let rawVac = String(vacancyCodeArg || '').trim();
-      if (!rawVac && typeof document !== 'undefined') {
-        const selects = Array.from(document.querySelectorAll('select'));
-        for (const sel of selects) {
-          const val = String((sel as HTMLSelectElement).value || '').trim();
-          if (/^VAC-\d{4}-\d+/i.test(val)) {
-            rawVac = val;
-            break;
-          }
-        }
-      }
-      const cleanVac = rawVac.toUpperCase();
-      if (cleanVac && cleanVac !== 'ALL' && cleanVac !== 'UMUM') {
+      if (extractedVacCode) {
         const existingArr = Array.isArray(targetRow.applied_vacancies) ? targetRow.applied_vacancies : [];
-        patch.applied_vacancies = Array.from(new Set([...existingArr, cleanVac]));
+        patch.applied_vacancies = Array.from(new Set([...existingArr, extractedVacCode]));
       }
 
       if (Object.keys(patch).length > 0) {
         await sb.from('candidates').update(patch).eq('id', targetRow.id);
       }
 
-      if (cleanVac && cleanVac !== 'ALL' && cleanVac !== 'UMUM') {
-        const { data: vacRow } = await sb
-          .from('vacancies')
-          .select('id, branch_id, position_id')
-          .eq('vacancy_code', cleanVac)
-          .limit(1)
-          .maybeSingle();
-
-        let resolvedBranchId = vacRow?.branch_id || targetRow.branch_id || null;
+      if (vacRow?.id) {
+        let resolvedBranchId = vacRow.branch_id || targetRow.branch_id || null;
         if (!resolvedBranchId) {
-          const { data: firstBranch } = await sb
-            .from('branches')
-            .select('id')
-            .limit(1)
-            .maybeSingle();
+          const { data: firstBranch } = await sb.from('branches').select('id').limit(1).maybeSingle();
           resolvedBranchId = firstBranch?.id || null;
         }
 
-        let resolvedPositionId = vacRow?.position_id || targetRow.position_id || null;
+        let resolvedPositionId = vacRow.position_id || targetRow.position_id || null;
         if (!resolvedPositionId) {
-          const { data: firstPos } = await sb
-            .from('positions')
-            .select('id')
+          const { data: sampleApp } = await sb
+            .from('applicants')
+            .select('position_id')
+            .not('position_id', 'is', null)
             .limit(1)
             .maybeSingle();
+          resolvedPositionId = sampleApp?.position_id || null;
+        }
+        if (!resolvedPositionId) {
+          const { data: firstPos } = await sb.from('positions').select('id').limit(1).maybeSingle();
           resolvedPositionId = firstPos?.id || null;
         }
 
-        if (vacRow?.id && resolvedBranchId && resolvedPositionId) {
+        if (resolvedBranchId && resolvedPositionId) {
+          const applicantEmail = targetRow.email || authUser?.email || fallbackEmail || '';
           const { data: existingApp } = await sb
             .from('applicants')
             .select('id')
             .eq('vacancy_id', vacRow.id)
-            .ilike('email', targetRow.email || authUser?.email || fallbackEmail || '')
+            .ilike('email', applicantEmail)
             .limit(1)
             .maybeSingle();
 
@@ -242,10 +268,9 @@ export default function CandidateProfileForm({
               branch_id: resolvedBranchId,
               position_id: resolvedPositionId,
               full_name: targetRow.full_name,
-              email: targetRow.email || authUser?.email || fallbackEmail || null,
+              email: applicantEmail || null,
               phone: targetRow.phone || null,
               nik: targetRow.nik || fallbackNik || null,
-              status: 'SUBMITTED',
             });
           }
         }
