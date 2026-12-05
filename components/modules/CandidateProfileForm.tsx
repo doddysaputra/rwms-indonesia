@@ -126,6 +126,135 @@ export default function CandidateProfileForm({
   onCancel,
 }: CandidateProfileFormProps) {
   const [documentsState, setDocumentsState] = useState<ApplicantDocumentsMap>({});
+
+  // PORTAL_POST_SAVE_SYNC: Simpan documents & tautkan vacancy_id + branch_id + position_id pada applicants
+  const syncPortalCandidateExtras = async (
+    sb: any,
+    fallbackEmail: string,
+    fallbackNik: string,
+    vacancyCodeArg?: string | null
+  ) => {
+    try {
+      const docsToSave =
+        Object.keys(documentsState).length > 0
+          ? documentsState
+          : (initialData as any)?.documents || {};
+
+      let targetRow: any = null;
+      if (fallbackEmail) {
+        const { data: byEm } = await sb
+          .from('candidates')
+          .select('*')
+          .ilike('email', fallbackEmail.trim())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        targetRow = byEm;
+      }
+      if (!targetRow?.id && fallbackNik) {
+        const { data: byNk } = await sb
+          .from('candidates')
+          .select('*')
+          .eq('nik', fallbackNik.trim())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        targetRow = byNk;
+      }
+      if (!targetRow?.id) return;
+
+      const { data: authRes } = await sb.auth.getUser();
+      const authUser = authRes?.user;
+
+      const patch: Record<string, any> = {};
+      if (docsToSave && Object.keys(docsToSave).length > 0) {
+        patch.documents = docsToSave;
+      }
+      if (!targetRow.user_id && authUser?.id) {
+        patch.user_id = authUser.id;
+      }
+      if (!targetRow.email && authUser?.email) {
+        patch.email = authUser.email;
+      }
+
+      const cleanVac = String(vacancyCodeArg || '').trim().toUpperCase();
+      if (cleanVac && cleanVac !== 'ALL' && cleanVac !== 'UMUM') {
+        const existingArr = Array.isArray(targetRow.applied_vacancies) ? targetRow.applied_vacancies : [];
+        patch.applied_vacancies = Array.from(new Set([...existingArr, cleanVac]));
+      }
+
+      if (Object.keys(patch).length > 0) {
+        await sb.from('candidates').update(patch).eq('id', targetRow.id);
+      }
+
+      if (cleanVac && cleanVac !== 'ALL' && cleanVac !== 'UMUM') {
+        const { data: vacRow } = await sb
+          .from('vacancies')
+          .select('id, branch_id, position_id')
+          .eq('vacancy_code', cleanVac)
+          .limit(1)
+          .maybeSingle();
+
+        let resolvedBranchId = vacRow?.branch_id || targetRow.branch_id || null;
+        if (!resolvedBranchId) {
+          const { data: firstBranch } = await sb
+            .from('branches')
+            .select('id')
+            .limit(1)
+            .maybeSingle();
+          resolvedBranchId = firstBranch?.id || null;
+        }
+
+        let resolvedPositionId = vacRow?.position_id || targetRow.position_id || null;
+        if (!resolvedPositionId) {
+          const { data: firstPos } = await sb
+            .from('positions')
+            .select('id')
+            .limit(1)
+            .maybeSingle();
+          resolvedPositionId = firstPos?.id || null;
+        }
+
+        if (vacRow?.id && resolvedBranchId && resolvedPositionId) {
+          const { data: existingApp } = await sb
+            .from('applicants')
+            .select('id')
+            .eq('vacancy_id', vacRow.id)
+            .ilike('email', targetRow.email || authUser?.email || fallbackEmail || '')
+            .limit(1)
+            .maybeSingle();
+
+          if (!existingApp) {
+            await sb.from('applicants').insert({
+              user_id: authUser?.id || targetRow.user_id || null,
+              vacancy_id: vacRow.id,
+              branch_id: resolvedBranchId,
+              position_id: resolvedPositionId,
+              full_name: targetRow.full_name,
+              email: targetRow.email || authUser?.email || fallbackEmail || null,
+              phone: targetRow.phone || null,
+              nik: targetRow.nik || fallbackNik || null,
+              status: 'SUBMITTED',
+            });
+          }
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('rwms:portal-candidate-updated'));
+      }
+    } catch {
+      // Abaikan error non-blocking
+    }
+  };
+
+  // SYNC_DOCS_FROM_INITIAL_DATA
+  useEffect(() => {
+    const incomingDocs = (initialData as any)?.documents;
+    if (incomingDocs && typeof incomingDocs === 'object' && Object.keys(incomingDocs).length > 0) {
+      setDocumentsState(incomingDocs);
+    }
+  }, [initialData]);
   const supabase = createClient();
 
   const [existingId, setExistingId] = useState<string | null>(
@@ -846,6 +975,7 @@ export default function CandidateProfileForm({
     const payload: Record<string, unknown> = {
         auth_user_id: authUserId,
         full_name: fullName.trim().toUpperCase(),
+        documents: Object.keys(documentsState).length > 0 ? documentsState : ((initialData as any)?.documents || {}),
         photo_url: photoUrl || null,
         gender,
         birth_place: birthPlace.trim().toUpperCase() || null,
@@ -923,7 +1053,8 @@ export default function CandidateProfileForm({
 
         if (updated?.nip) setNip(String(updated.nip));
         await syncKtaRecordFromProfile(payload);
-        onSuccess?.(updated, true);
+        await syncPortalCandidateExtras(supabase, (formData as any)?.email || (initialData as any)?.email || '', (formData as any)?.nik || (initialData as any)?.nik || '', (props as any)?.selectedVacancyCode || (props as any)?.vacancyCode || null);
+      onSuccess?.(updated, true);
         onSaved?.();
       } else {
         payload.status = 'SCREENING';
@@ -953,7 +1084,8 @@ export default function CandidateProfileForm({
           );
         }
 
-        onSuccess?.(inserted, false);
+        await syncPortalCandidateExtras(supabase, (formData as any)?.email || (initialData as any)?.email || '', (formData as any)?.nik || (initialData as any)?.nik || '', (props as any)?.selectedVacancyCode || (props as any)?.vacancyCode || null);
+      onSuccess?.(inserted, false);
         onSaved?.();
       }
     }
@@ -970,6 +1102,7 @@ export default function CandidateProfileForm({
   const cardPreviewData: ApplicantCardData = {
     nip: nip || 'MENUNGGU-NIP',
     full_name: fullName.toUpperCase(),
+        documents: Object.keys(documentsState).length > 0 ? documentsState : ((initialData as any)?.documents || {}),
     nik,
     birth_place: birthPlace.toUpperCase(),
     birth_date: birthDate,

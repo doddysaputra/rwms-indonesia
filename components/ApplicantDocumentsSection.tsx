@@ -427,11 +427,21 @@ export default function ApplicantDocumentsSection({
       const targetUid = userId || authUser?.id || '';
       const cleanNik = String(nik || '').replace(/\D/g, '');
 
-      if (candidateId) {
+            if (candidateId) {
         await supabase
           .from('candidates')
           .update({ documents: nextDocs })
           .eq('id', candidateId);
+      } else if (userId) {
+        await supabase
+          .from('candidates')
+          .update({ documents: nextDocs })
+          .eq('user_id', userId);
+      } else if (email && String(email).trim()) {
+        await supabase
+          .from('candidates')
+          .update({ documents: nextDocs })
+          .ilike('email', String(email).trim());
       } else if (targetUid) {
         await supabase
           .from('candidates')
