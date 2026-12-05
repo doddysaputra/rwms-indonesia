@@ -1865,7 +1865,7 @@ export default function CandidateProfileForm({
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#B87A68]/20 pt-4">
         
                             {/* POIN 6: UPLOAD 14 DOKUMEN PERSYARATAN (HANYA UNTUK AKUN PELAMAR) */}
-          {(!userRole || ['APPLICANT', 'CANDIDATE', 'PELAMAR'].includes(String(userRole).trim().toUpperCase())) && (
+          {!['RECRUITER', 'ADMIN', 'SUPER_ADMIN', 'HR', 'HRD', 'MANAGER', 'OPERATIONAL_MANAGER', 'HEAD_OFFICE', 'STAFF', 'VERIFIER'].includes(String(userRole || '').trim().toUpperCase()) && (
             <ApplicantDocumentsSection
               userRole={userRole}
               candidateId={(initialData as any)?.id}
@@ -1880,7 +1880,7 @@ export default function CandidateProfileForm({
 
           {/* VIEW & DOWNLOAD DOKUMEN KHUSUS AKSES RECRUITER / MANAJEMEN */}
           {Boolean(userRole) &&
-            !['APPLICANT', 'CANDIDATE', 'PELAMAR'].includes(String(userRole).trim().toUpperCase()) &&
+            ['RECRUITER', 'ADMIN', 'SUPER_ADMIN', 'HR', 'HRD', 'MANAGER', 'OPERATIONAL_MANAGER', 'HEAD_OFFICE', 'STAFF', 'VERIFIER'].includes(String(userRole).trim().toUpperCase()) &&
             (initialData as any)?.id && (
               <ApplicantDocumentsViewer
                 userRole={userRole}

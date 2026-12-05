@@ -248,12 +248,24 @@ export default function ApplicantDocumentsSection({
   onChange,
 }: ApplicantDocumentsSectionProps) {
   const supabase = useMemo(() => createClient(), []);
-  // RESTRICTED_INTERNAL_ROLES_GUARD: Hanya tampil untuk akun pelamar (/portal), disembunyikan untuk Recruiter ke atas
+    // RESTRICTED_INTERNAL_ROLES_GUARD: Hanya disembunyikan pada /dashboard atau peran internal Recruiter ke atas
   const normalizedSectionRole = String(userRole || '').trim().toUpperCase();
+  const INTERNAL_STAFF_ROLES = [
+    'RECRUITER',
+    'ADMIN',
+    'SUPER_ADMIN',
+    'HR',
+    'HRD',
+    'MANAGER',
+    'OPERATIONAL_MANAGER',
+    'HEAD_OFFICE',
+    'STAFF',
+    'VERIFIER',
+  ];
+  const isDashboardPath =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/dashboard');
   const isRecruiterOrHigher =
-    (Boolean(normalizedSectionRole) &&
-      !['APPLICANT', 'CANDIDATE', 'PELAMAR'].includes(normalizedSectionRole)) ||
-    (typeof window !== 'undefined' && window.location.pathname.startsWith('/dashboard'));
+    isDashboardPath || INTERNAL_STAFF_ROLES.includes(normalizedSectionRole);
 
   if (isRecruiterOrHigher) {
     return null;
