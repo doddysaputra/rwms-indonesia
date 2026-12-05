@@ -154,13 +154,15 @@ function PortalInnerContent() {
         setCheckingAuth(false);
       }
 
-      await loadApplicantState(email);
-
-      const { data: vacData } = await supabase
-        .from('vacancies')
-        .select('id, vacancy_code, title, branches(name, city)')
-        .eq('status', 'OPEN')
-        .order('created_at', { ascending: false });
+      const [, vacResult] = await Promise.all([
+        loadApplicantState(email),
+        supabase
+          .from('vacancies')
+          .select('id, vacancy_code, title, branches(name, city)')
+          .eq('status', 'OPEN')
+          .order('created_at', { ascending: false }),
+      ]);
+      const vacData = vacResult.data;
 
       if (mounted && vacData && vacData.length > 0) {
         setVacancies(
