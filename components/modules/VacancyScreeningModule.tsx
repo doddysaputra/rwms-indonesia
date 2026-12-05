@@ -1,10 +1,15 @@
 'use client';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 
 import { useEffect, useState } from 'react';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import { createClient } from '@/lib/supabase/client';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import { Plus, UserPlus, CheckCircle2, XCircle, Search, FileSpreadsheet, Filter, ArrowUpRight, X } from 'lucide-react';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import type { Applicant, Branch, JobVacancy, Position } from '@/types/database.types';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 
 export default function VacancyScreeningModule({
   userRole = 'SUPER_ADMIN',
@@ -154,12 +159,25 @@ export default function VacancyScreeningModule({
       if (app.email) {
         await supabase.from('candidate_applications').update({ status: nextStatus }).ilike('applicant_email', app.email);
       }
-      setMsg(`Status pelamar ${app.full_name} diperbarui menjadi ${nextStatus}.`);
+      const mailNote = await triggerSelectionStatusEmail({
+        toEmail: app.email,
+        fullName: app.full_name,
+        nip: app.nip || app.candidate_code || null,
+        statusCode: String(nextStatus || ''),
+        vacancyCode: getScreeningVacancyCodes(app).join(', ') || null,
+      });
+      setMsg(`Status pelamar ${app.full_name} diperbarui menjadi ${nextStatus}.${mailNote}`);
       await loadAll();
       return;
     }
     await supabase.from('applicants').update({ screening_status: nextStatus }).eq('id', app.id);
-    setMsg(`Status pelamar ${app.full_name} diperbarui menjadi ${nextStatus}.`);
+    const appMailNote = await triggerSelectionStatusEmail({
+      toEmail: app.email,
+      fullName: app.full_name,
+      statusCode: String(nextStatus || ''),
+      vacancyCode: (app as any)?.vacancy_code || null,
+    });
+    setMsg(`Status pelamar ${app.full_name} diperbarui menjadi ${nextStatus}.${appMailNote}`);
     await loadAll();
   }
 
@@ -211,10 +229,20 @@ export default function VacancyScreeningModule({
         }
       }
 
+      const promoteMailNote = await triggerSelectionStatusEmail({
+        toEmail: app.email,
+        fullName: app.full_name,
+        nip: app.nip || app.candidate_code || null,
+        statusCode: linkedVac?.job_order_id ? 'RESERVED' : 'PROMOTED',
+        vacancyCode: appliedCodes.join(', ') || null,
+        vacancyTitle: linkedVac?.title || null,
+        samaptaScore: score,
+      });
       setMsg(
-        linkedVac?.job_order_id
+        (linkedVac?.job_order_id
           ? `${app.full_name} resmi dipromosikan ke Talent Pool (Samapta: ${score}) & otomatis direservasi ke Job Order terkait!`
-          : `${app.full_name} resmi dipromosikan menjadi tenaga kerja AKTIF di Talent Pool (Nilai Samapta: ${score}).`
+          : `${app.full_name} resmi dipromosikan menjadi tenaga kerja AKTIF di Talent Pool (Nilai Samapta: ${score}).`) +
+          promoteMailNote
       );
       await loadAll();
       return;
@@ -242,7 +270,15 @@ export default function VacancyScreeningModule({
     }
 
     await supabase.from('applicants').update({ screening_status: 'PROMOTED' }).eq('id', app.id);
-    setMsg(`${app.full_name} resmi masuk Talent Pool sebagai kandidat READY (${candCode}).`);
+    const appPromoteMailNote = await triggerSelectionStatusEmail({
+      toEmail: app.email,
+      fullName: app.full_name,
+      nip: candCode,
+      statusCode: 'PROMOTED',
+      vacancyCode: (app as any)?.vacancy_code || null,
+      samaptaScore: score,
+    });
+    setMsg(`${app.full_name} resmi masuk Talent Pool sebagai kandidat READY (${candCode}).${appPromoteMailNote}`);
     await loadAll();
   }
 

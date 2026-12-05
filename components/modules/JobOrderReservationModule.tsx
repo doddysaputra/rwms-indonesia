@@ -1,9 +1,13 @@
 'use client';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import { createClient } from '@/lib/supabase/client';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -838,10 +842,34 @@ export default function JobOrderReservationModule({
       // Sinkronisasi kuota & status Job Order + Lowongan
       await syncJobOrderAndVacancyQuota(selectedJobOrderId);
 
+      let notifyEmail = String((targetCand as any)?.email || '').trim();
+      let notifyNip = String((targetCand as any)?.nip || '').trim();
+      if ((!notifyEmail || !notifyNip) && selectedCandidateId) {
+        const { data: candContact } = await supabase
+          .from('candidates')
+          .select('email, nip')
+          .eq('id', selectedCandidateId)
+          .maybeSingle();
+        if (!notifyEmail && candContact?.email) notifyEmail = String(candContact.email).trim();
+        if (!notifyNip && candContact?.nip) notifyNip = String(candContact.nip).trim();
+      }
+
+      const joMailNote = await triggerSelectionStatusEmail({
+        toEmail: notifyEmail || null,
+        fullName: targetCand?.full_name || null,
+        nip: notifyNip || null,
+        statusCode: reservationStatus,
+        vacancyCode: targetJo?.vacancy_code || targetJo?.job_order_code || null,
+        vacancyTitle: (targetJo as any)?.position_title || (targetJo as any)?.title || null,
+        clientName: (targetJo as any)?.client_name || null,
+        notes: reservationNotes.trim() || null,
+      });
+
       setSuccessMsg(
-        editingReservationId
+        (editingReservationId
           ? `Reservasi kandidat ${targetCand?.full_name || ''} pada ${targetJo?.job_order_code || ''} diperbarui & tersinkron ke Talent Pool!`
-          : `Kandidat ${targetCand?.full_name || ''} berhasil direservasi ke ${targetJo?.job_order_code || ''} dan status Talent Pool serta kuota Job Order otomatis diperbarui!`
+          : `Kandidat ${targetCand?.full_name || ''} berhasil direservasi ke ${targetJo?.job_order_code || ''} dan status Talent Pool serta kuota Job Order otomatis diperbarui!`) +
+          joMailNote
       );
 
       resetReservationForm();
