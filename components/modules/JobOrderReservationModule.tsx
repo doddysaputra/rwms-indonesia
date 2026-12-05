@@ -1,13 +1,10 @@
 'use client';
+import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import { createClient } from '@/lib/supabase/client';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import {
   AlertCircle,
   ArrowUpRight,

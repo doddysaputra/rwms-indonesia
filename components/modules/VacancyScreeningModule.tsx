@@ -1,15 +1,11 @@
 'use client';
-import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
+import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import { useEffect, useState } from 'react';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import { createClient } from '@/lib/supabase/client';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import { Plus, UserPlus, CheckCircle2, XCircle, Search, FileSpreadsheet, Filter, ArrowUpRight, X } from 'lucide-react';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import type { Applicant, Branch, JobVacancy, Position } from '@/types/database.types';
-import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 
 export default function VacancyScreeningModule({
   userRole = 'SUPER_ADMIN',
