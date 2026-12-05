@@ -127,7 +127,7 @@ export default function CandidateProfileForm({
 }: CandidateProfileFormProps) {
   const [documentsState, setDocumentsState] = useState<ApplicantDocumentsMap>({});
 
-    // PORTAL_POST_SAVE_SYNC: Simpan documents & tautkan vacancy_id + branch_id + position_id pada applicants
+      // PORTAL_POST_SAVE_SYNC: Simpan documents, vacancy_code, candidate_applications & applicants
   const syncPortalCandidateExtras = async (
     sb: any,
     fallbackEmail: string,
@@ -166,7 +166,6 @@ export default function CandidateProfileForm({
       const { data: authRes } = await sb.auth.getUser();
       const authUser = authRes?.user;
 
-      // Baca nilai dropdown lowongan di /portal (baik UUID vacancy.id maupun kode VAC-XXXX-XXXX)
       let rawVacValue = String(vacancyCodeArg || '').trim();
       let extractedVacCode = '';
       if (/^VAC-\d{4}-\d+/i.test(rawVacValue)) {
@@ -190,7 +189,7 @@ export default function CandidateProfileForm({
       let vacRow: any = null;
       if (extractedVacCode) {
         const { data: vByCode } = await sb
-          .from('candidates')
+          .from('vacancies')
           .select('*')
           .eq('vacancy_code', extractedVacCode)
           .limit(1)
@@ -199,7 +198,7 @@ export default function CandidateProfileForm({
       }
       if (!vacRow && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawVacValue)) {
         const { data: vById } = await sb
-          .from('candidates')
+          .from('vacancies')
           .select('*')
           .eq('id', rawVacValue)
           .limit(1)
@@ -210,6 +209,8 @@ export default function CandidateProfileForm({
         }
       }
 
+      const applicantEmail = String(targetRow.email || authUser?.email || fallbackEmail || '').trim();
+
       const patch: Record<string, any> = {};
       if (docsToSave && Object.keys(docsToSave).length > 0) {
         patch.documents = docsToSave;
@@ -217,10 +218,11 @@ export default function CandidateProfileForm({
       if (!targetRow.user_id && authUser?.id) {
         patch.user_id = authUser.id;
       }
-      if (!targetRow.email && authUser?.email) {
-        patch.email = authUser.email;
+      if (!targetRow.email && applicantEmail) {
+        patch.email = applicantEmail;
       }
       if (extractedVacCode) {
+        patch.vacancy_code = extractedVacCode;
         const existingArr = Array.isArray(targetRow.applied_vacancies) ? targetRow.applied_vacancies : [];
         patch.applied_vacancies = Array.from(new Set([...existingArr, extractedVacCode]));
       }
@@ -229,6 +231,25 @@ export default function CandidateProfileForm({
         await sb.from('candidates').update(patch).eq('id', targetRow.id);
       }
 
+      // Simpan ke candidate_applications (sumber Kuota Lamaran di /portal)
+      if (extractedVacCode && applicantEmail) {
+        const { data: existingCandApp } = await sb
+          .from('candidate_applications')
+          .select('vacancy_code')
+          .ilike('applicant_email', applicantEmail)
+          .eq('vacancy_code', extractedVacCode)
+          .limit(1)
+          .maybeSingle();
+
+        if (!existingCandApp) {
+          await sb.from('candidate_applications').insert({
+            applicant_email: applicantEmail,
+            vacancy_code: extractedVacCode,
+          });
+        }
+      }
+
+      // Simpan ke applicants (sumber modul Screening Admin)
       if (vacRow?.id) {
         let resolvedBranchId = vacRow.branch_id || targetRow.branch_id || null;
         if (!resolvedBranchId) {
@@ -252,7 +273,6 @@ export default function CandidateProfileForm({
         }
 
         if (resolvedBranchId && resolvedPositionId) {
-          const applicantEmail = targetRow.email || authUser?.email || fallbackEmail || '';
           const { data: existingApp } = await sb
             .from('applicants')
             .select('id')
