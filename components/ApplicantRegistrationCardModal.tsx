@@ -93,7 +93,7 @@ export default function ApplicantRegistrationCardModal({
   data: ApplicantCardData;
   onClose: () => void;
 }) {
-  // AUTO_RESOLVE_CARD_VACANCY: Ambil kode & judul lowongan aktif pelamar untuk Kartu Bukti Pendaftaran
+    // AUTO_RESOLVE_CARD_VACANCY: Ambil kode & judul lowongan aktif pelamar dari candidates & applicants
   const [resolvedVacancyText, setResolvedVacancyText] = useCardVacState<string>('');
   useCardVacEffect(() => {
     let active = true;
@@ -105,44 +105,97 @@ export default function ApplicantRegistrationCardModal({
           if (active) setResolvedVacancyText(existingVac);
           return;
         }
+
         const sb = createCardVacClient();
+        const nipVal = String(d?.nip || '').trim();
         const nikVal = String(d?.nik || '').trim();
         const phoneVal = String(d?.phone || '').trim();
+
+        const collectedLabels: string[] = [];
+
+        // Cek langsung ke tabel candidates berdasarkan NIP atau NIK
+        let candRow: any = null;
+        if (nipVal && nipVal !== '-' && nipVal !== 'AUTO-GENERATE') {
+          const { data: byNip } = await sb
+            .from('candidates')
+            .select('*')
+            .eq('nip', nipVal)
+            .limit(1)
+            .maybeSingle();
+          candRow = byNip;
+        }
+        if (!candRow && nikVal && nikVal !== '-') {
+          const { data: byNik } = await sb
+            .from('candidates')
+            .select('*')
+            .eq('nik', nikVal)
+            .limit(1)
+            .maybeSingle();
+          candRow = byNik;
+        }
+
+        if (candRow) {
+          const arrSources = [
+            candRow.applied_vacancies,
+            candRow.vacancy_codes,
+            candRow.selected_vacancies,
+          ];
+          for (const src of arrSources) {
+            if (Array.isArray(src)) {
+              for (const item of src) {
+                const code = String(item || '').trim();
+                if (code && !collectedLabels.includes(code)) collectedLabels.push(code);
+              }
+            }
+          }
+          if (candRow.applied_position && /VAC-\d{4}-\d+/i.test(String(candRow.applied_position))) {
+            const posStr = String(candRow.applied_position).trim();
+            if (!collectedLabels.includes(posStr)) collectedLabels.push(posStr);
+          }
+        }
+
+        // Cek juga relasi lamaran di tabel applicants -> job_orders
         let appQuery = sb
           .from('applicants')
-          .select('vacancy_id')
+          .select('*')
           .order('created_at', { ascending: false })
-          .limit(2);
+          .limit(3);
 
         if (nikVal && nikVal !== '-') {
           appQuery = appQuery.eq('nik', nikVal);
         } else if (phoneVal && phoneVal !== '-') {
           appQuery = appQuery.eq('phone', phoneVal);
-        } else {
-          return;
+        } else if (candRow?.email) {
+          appQuery = appQuery.ilike('email', String(candRow.email).trim());
         }
 
         const { data: apps } = await appQuery;
         const vacIds = Array.from(
-          new Set((apps || []).map((a: any) => a.vacancy_id).filter(Boolean))
+          new Set((apps || []).map((a: any) => a.vacancy_id || a.job_order_id).filter(Boolean))
         );
-        if (vacIds.length === 0) return;
 
-        const { data: vacs } = await sb
-          .from('candidates')
-          .select('vacancy_code, position_title, title')
-          .in('id', vacIds);
+        if (vacIds.length > 0) {
+          const { data: jobOrders } = await sb
+            .from('job_orders')
+            .select('*')
+            .in('id', vacIds);
 
-        const labels = (vacs || [])
-          .map((v: any) => {
-            const code = String(v.vacancy_code || '').trim();
-            const title = String(v.position_title || v.title || '').trim();
-            return code && title ? `${code} (${title})` : code || title;
-          })
-          .filter(Boolean);
+          for (const jo of jobOrders || []) {
+            const code = String(jo.vacancy_code || jo.code || jo.job_code || '').trim();
+            const title = String(
+              jo.position_title || jo.title || jo.position || jo.job_title || jo.name || ''
+            ).trim();
+            const label = code && title ? `${code} (${title})` : code || title;
+            if (label) {
+              const dupIdx = collectedLabels.findIndex((x) => x === code);
+              if (dupIdx >= 0) collectedLabels[dupIdx] = label;
+              else if (!collectedLabels.includes(label)) collectedLabels.push(label);
+            }
+          }
+        }
 
-        if (active && labels.length > 0) {
-          setResolvedVacancyText(labels.join(', '));
+        if (active && collectedLabels.length > 0) {
+          setResolvedVacancyText(collectedLabels.join(', '));
         }
       } catch {
         // Abaikan error non-blocking
