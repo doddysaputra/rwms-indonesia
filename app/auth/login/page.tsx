@@ -139,6 +139,7 @@ const initialMode =
   const [showPassword, setShowPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -481,18 +482,18 @@ const initialMode =
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || redirecting}
               className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#B87A68] to-[#9E6250] px-5 py-3 text-sm font-extrabold text-white shadow-md shadow-[#B87A68]/25 transition hover:brightness-105 disabled:opacity-50"
             >
               {mode === 'login' ? (
                 <>
                   <LogIn className="h-4 w-4" />
-                  <span>{loading ? 'Memproses...' : 'Masuk ke Sistem'}</span>
+                  <span>{redirecting ? 'Mengalihkan...' : loading ? 'Memproses...' : 'Masuk ke Sistem'}</span>
                 </>
               ) : (
                 <>
                   <UserPlus className="h-4 w-4" />
-                  <span>{loading ? 'Mendaftarkan...' : 'Buat Akun Baru'}</span>
+                  <span>{redirecting ? 'Mengalihkan...' : loading ? 'Mendaftarkan...' : 'Buat Akun Baru'}</span>
                 </>
               )}
             </button>
