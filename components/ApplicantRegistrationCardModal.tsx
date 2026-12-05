@@ -1,13 +1,12 @@
 'use client';
-import { useEffect as useCardVacEffect, useState as useCardVacState } from 'react';
-import { createClient as createCardVacClient } from '@/lib/supabase/client';
-import { createPortal } from 'react-dom';
 
+import { createPortal } from 'react-dom';
 import { createClient } from '@/lib/supabase/client';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Printer, QrCode, ShieldCheck, X } from 'lucide-react';
 
 export interface ApplicantCardData {
+  id?: string | null;
   nip: string;
   full_name: string;
   nik?: string | null;
@@ -19,7 +18,30 @@ export interface ApplicantCardData {
   photo_url?: string | null;
   branch_label?: string | null;
   vacancy_code?: string | null;
+  applied_vacancies?: string[] | null;
   created_at?: string | null;
+}
+
+function extractCodesFromCardData(d?: ApplicantCardData | null): string[] {
+  if (!d) return [];
+  const merged = new Set<string>();
+
+  if (Array.isArray(d.applied_vacancies)) {
+    for (const item of d.applied_vacancies) {
+      const code = String(item || '').trim().toUpperCase();
+      if (code) merged.add(code);
+    }
+  }
+
+  if (d.vacancy_code) {
+    String(d.vacancy_code)
+      .split(/[,;|]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean)
+      .forEach((c) => merged.add(c));
+  }
+
+  return Array.from(merged);
 }
 
 /**
@@ -60,14 +82,18 @@ function NipQrSvg({ value }: { value: string }) {
           (r >= size - 8 && c < 8);
         if (inFinder) continue;
 
-        const seed = (hash ^ (r * 31 + c * 17 + value.charCodeAt((r + c) % Math.max(1, value.length)))) >>> 0;
+        const seed =
+          (hash ^
+            (r * 31 +
+              c * 17 +
+              value.charCodeAt((r + c) % Math.max(1, value.length)))) >>>
+          0;
         matrix[r][c] = seed % 2 === 0;
       }
     }
 
     return matrix;
   }, [value]);
-
 
   return (
     <svg
@@ -78,7 +104,14 @@ function NipQrSvg({ value }: { value: string }) {
       {grid.map((row, r) =>
         row.map((cell, c) =>
           cell ? (
-            <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#2A1B14" />
+            <rect
+              key={`${r}-${c}`}
+              x={c}
+              y={r}
+              width={1}
+              height={1}
+              fill="#2A1B14"
+            />
           ) : null
         )
       )}
@@ -93,135 +126,18 @@ export default function ApplicantRegistrationCardModal({
   data: ApplicantCardData;
   onClose: () => void;
 }) {
-    // AUTO_RESOLVE_CARD_VACANCY: Ambil kode & judul lowongan aktif pelamar dari candidates & applicants
-  const [resolvedVacancyText, setResolvedVacancyText] = useCardVacState<string>('');
-  useCardVacEffect(() => {
-    let active = true;
-    const fetchCardVacancy = async () => {
-      try {
-        const d: any = typeof data !== 'undefined' ? data : {};
-        const existingVac = String(d?.vacancyLabel || d?.vacancyCode || '').trim();
-        if (/VAC-\d{4}-\d+/i.test(existingVac)) {
-          if (active) setResolvedVacancyText(existingVac);
-          return;
-        }
-
-        const sb = createCardVacClient();
-        const nipVal = String(d?.nip || '').trim();
-        const nikVal = String(d?.nik || '').trim();
-        const phoneVal = String(d?.phone || '').trim();
-
-        const collectedLabels: string[] = [];
-
-        // Cek langsung ke tabel candidates berdasarkan NIP atau NIK
-        let candRow: any = null;
-        if (nipVal && nipVal !== '-' && nipVal !== 'AUTO-GENERATE') {
-          const { data: byNip } = await sb
-            .from('candidates')
-            .select('*')
-            .eq('nip', nipVal)
-            .limit(1)
-            .maybeSingle();
-          candRow = byNip;
-        }
-        if (!candRow && nikVal && nikVal !== '-') {
-          const { data: byNik } = await sb
-            .from('candidates')
-            .select('*')
-            .eq('nik', nikVal)
-            .limit(1)
-            .maybeSingle();
-          candRow = byNik;
-        }
-
-        if (candRow) {
-          const arrSources = [
-            candRow.applied_vacancies,
-            candRow.vacancy_codes,
-            candRow.selected_vacancies,
-          ];
-          for (const src of arrSources) {
-            if (Array.isArray(src)) {
-              for (const item of src) {
-                const code = String(item || '').trim();
-                if (code && !collectedLabels.includes(code)) collectedLabels.push(code);
-              }
-            }
-          }
-          if (candRow.applied_position && /VAC-\d{4}-\d+/i.test(String(candRow.applied_position))) {
-            const posStr = String(candRow.applied_position).trim();
-            if (!collectedLabels.includes(posStr)) collectedLabels.push(posStr);
-          }
-        }
-
-        // Cek juga relasi lamaran di tabel applicants -> job_orders
-        let appQuery = sb
-          .from('applicants')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(3);
-
-        if (nikVal && nikVal !== '-') {
-          appQuery = appQuery.eq('nik', nikVal);
-        } else if (phoneVal && phoneVal !== '-') {
-          appQuery = appQuery.eq('phone', phoneVal);
-        } else if (candRow?.email) {
-          appQuery = appQuery.ilike('email', String(candRow.email).trim());
-        }
-
-        const { data: apps } = await appQuery;
-        const vacIds = Array.from(
-          new Set((apps || []).map((a: any) => a.vacancy_id || a.job_order_id).filter(Boolean))
-        );
-
-        if (vacIds.length > 0) {
-          const { data: jobOrders } = await sb
-            .from('job_orders')
-            .select('*')
-            .in('id', vacIds);
-
-          for (const jo of jobOrders || []) {
-            const code = String(jo.vacancy_code || jo.code || jo.job_code || '').trim();
-            const title = String(
-              jo.position_title || jo.title || jo.position || jo.job_title || jo.name || ''
-            ).trim();
-            const label = code && title ? `${code} (${title})` : code || title;
-            if (label) {
-              const dupIdx = collectedLabels.findIndex((x) => x === code);
-              if (dupIdx >= 0) collectedLabels[dupIdx] = label;
-              else if (!collectedLabels.includes(label)) collectedLabels.push(label);
-            }
-          }
-        }
-
-        if (active && collectedLabels.length > 0) {
-          setResolvedVacancyText(collectedLabels.join(', '));
-        }
-      } catch {
-        // Abaikan error non-blocking
-      }
-    };
-    fetchCardVacancy();
-    return () => {
-      active = false;
-    };
-  }, [data]);
   const handlePrint = () => {
     window.print();
   };
 
-  
-  // CARD_VACANCY_SYNC_START
-  const [resolvedVacancyCodes, setResolvedVacancyCodes] = useState<string[]>([]);
+  // Inisialisasi langsung dari props agar langsung tampil 2 lowongan tanpa berkedip
+  const [resolvedVacancyCodes, setResolvedVacancyCodes] = useState<string[]>(
+    () => extractCodesFromCardData(data)
+  );
 
   useEffect(() => {
-    const baseCodes = new Set<string>(
-      String((data as any)?.vacancy_code || '')
-        .split(/[,;|]+/)
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean)
-    );
-    setResolvedVacancyCodes(Array.from(baseCodes));
+    const initialCodes = extractCodesFromCardData(data);
+    setResolvedVacancyCodes(initialCodes);
 
     if (!data) return;
     let active = true;
@@ -229,17 +145,28 @@ export default function ApplicantRegistrationCardModal({
     (async () => {
       try {
         const supabase = createClient();
-        const merged = new Set<string>(baseCodes);
-        let candId = String((data as any)?.id || '').trim();
-        const candNip = String((data as any)?.nip || '').trim();
+        const merged = new Set<string>(initialCodes);
+        let candId = String(data.id || '').trim();
+        let candEmail = String(data.email || '').trim().toLowerCase();
+        const candNip = String(data.nip || '').trim();
 
-        if (!candId && candNip) {
+        if ((!candId || !candEmail) && candNip && candNip !== '-') {
           const { data: candRow } = await supabase
             .from('candidates')
-            .select('id, vacancy_code')
+            .select('id, email, vacancy_code, applied_vacancies')
             .eq('nip', candNip)
             .maybeSingle();
-          if (candRow?.id) candId = String(candRow.id);
+
+          if (candRow?.id && !candId) candId = String(candRow.id);
+          if (candRow?.email && !candEmail) {
+            candEmail = String(candRow.email).trim().toLowerCase();
+          }
+          if (Array.isArray(candRow?.applied_vacancies)) {
+            candRow.applied_vacancies.forEach((v: unknown) => {
+              const code = String(v || '').trim().toUpperCase();
+              if (code) merged.add(code);
+            });
+          }
           if (candRow?.vacancy_code) {
             String(candRow.vacancy_code)
               .split(/[,;|]+/)
@@ -249,27 +176,52 @@ export default function ApplicantRegistrationCardModal({
           }
         }
 
+        // Ambil dari candidate_applications baik berdasarkan candidate_id maupun applicant_email
+        const appQueries = [];
         if (candId) {
-          const { data: apps } = await supabase
-            .from('candidate_applications')
-            .select('vacancy_code')
-            .eq('candidate_id', candId);
-          (apps || []).forEach((r: any) => {
-            if (r?.vacancy_code) {
-              merged.add(String(r.vacancy_code).trim().toUpperCase());
-            }
-          });
+          appQueries.push(
+            supabase
+              .from('candidate_applications')
+              .select('vacancy_code')
+              .eq('candidate_id', candId)
+          );
+        }
+        if (candEmail) {
+          appQueries.push(
+            supabase
+              .from('candidate_applications')
+              .select('vacancy_code')
+              .ilike('applicant_email', candEmail)
+          );
         }
 
-        if (active) setResolvedVacancyCodes(Array.from(merged));
-      } catch {}
+        if (appQueries.length > 0) {
+          const results = await Promise.all(appQueries);
+          for (const res of results) {
+            (res.data || []).forEach((r: { vacancy_code?: string | null }) => {
+              if (r?.vacancy_code) {
+                merged.add(String(r.vacancy_code).trim().toUpperCase());
+              }
+            });
+          }
+        }
+
+        const nextList = Array.from(merged);
+        if (active && nextList.length !== initialCodes.length) {
+          setResolvedVacancyCodes(nextList);
+        }
+      } catch {
+        // Pertahankan initialCodes jika kueri tambahan gagal
+      }
     })();
 
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [data]);
 
-  const mergedLowonganCabang = (() => {
-    const branchText = String((data as any)?.branch_label || '').trim();
+  const mergedLowonganCabang = useMemo(() => {
+    const branchText = String(data?.branch_label || '').trim();
     if (resolvedVacancyCodes.length > 0 && branchText) {
       return `${resolvedVacancyCodes.join(', ')} — ${branchText}`;
     }
@@ -277,8 +229,7 @@ export default function ApplicantRegistrationCardModal({
       return resolvedVacancyCodes.join(', ');
     }
     return branchText || 'Umum';
-  })();
-  // CARD_VACANCY_SYNC_END
+  }, [data?.branch_label, resolvedVacancyCodes]);
 
   if (typeof document === 'undefined') return null;
   return createPortal(
@@ -438,6 +389,7 @@ export default function ApplicantRegistrationCardModal({
           </div>
         </div>
       </div>
-    </div>
-  , document.body);
+    </div>,
+    document.body
+  );
 }
