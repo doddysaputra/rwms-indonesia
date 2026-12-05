@@ -25,26 +25,210 @@ export default function VacancyScreeningModule({
   // Form Lowongan Baru
   const [salaryRange, setSalaryRange] = useState('Rp 4.800.000 - Rp 5.500.000');
 
+  function readSamaptaLocalCache(): Record<string, any> {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('rwms_samapta_scores_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function evaluateSamaptaOutcome(
+    cand: any,
+    assessmentRow: any,
+    localEntry: any
+  ): { isPassed: boolean; isFailed: boolean; statusLabel: string; nkj: number | null } {
+    const rawStatus = String(
+      cand?.samapta_status ||
+        cand?.samapta_grade ||
+        assessmentRow?.status_kelulusan ||
+        localEntry?.samapta_status ||
+        ''
+    )
+      .trim()
+      .toUpperCase();
+
+    const rawNkj =
+      cand?.samapta_nkj ??
+      cand?.samapta_score ??
+      assessmentRow?.nilai_akhir_nkj ??
+      localEntry?.samapta_nkj ??
+      null;
+    const nkjVal = rawNkj !== null && rawNkj !== undefined && rawNkj !== '' ? Number(rawNkj) : null;
+
+    const isFailed =
+      rawStatus.startsWith('TIDAK LULUS') ||
+      rawStatus.startsWith('TIDAK MEMENUHI') ||
+      rawStatus === 'TMS';
+
+    const isPassed =
+      !isFailed &&
+      (rawStatus.startsWith('LULUS') ||
+        rawStatus.startsWith('MEMENUHI') ||
+        rawStatus === 'MS');
+
+    const statusLabel =
+      cand?.samapta_status ||
+      cand?.samapta_grade ||
+      assessmentRow?.status_kelulusan ||
+      localEntry?.samapta_status ||
+      '';
+
+    return {
+      isPassed,
+      isFailed,
+      statusLabel: String(statusLabel || '').trim(),
+      nkj: Number.isFinite(nkjVal) ? nkjVal : null,
+    };
+  }
+
   async function loadAll() {
     setLoading(true);
-    const [vRes, aRes, bRes, pRes, cRes, appRes] = await Promise.all([
+    const [vRes, aRes, bRes, pRes, cRes, appRes, samRes] = await Promise.all([
       supabase.from('job_vacancies').select('*, branches(name, city), provinces(name), positions(title, category), client_users(user_code, user_name), client_sites(site_name), job_orders(job_order_code)').order('created_at', { ascending: false }),
       supabase.from('applicants').select('*, branches(name), positions(title)').order('created_at', { ascending: false }),
       supabase.from('branches').select('*').match(userBranchId ? { id: userBranchId } : {}).eq('is_active', true),
       supabase.from('positions').select('*').eq('is_active', true),
       supabase.from('candidates').select('*').match(userBranchId ? { branch_id: userBranchId } : {}).order('created_at', { ascending: false }),
       supabase.from('candidate_applications').select('*').order('created_at', { ascending: false }),
+      supabase.from('samapta_assessments').select('*').order('created_at', { ascending: false }),
     ]);
 
     const vList = (vRes.data as any[]) ?? [];
-    const legacyApplicants = ((aRes.data as any[]) ?? []).map((item) => ({
-      ...item,
-      _source: 'applicants',
-    }));
+    const rawLegacyApplicants = (aRes.data as any[]) ?? [];
     const bList = (bRes.data as any[]) ?? [];
     const pList = (pRes.data as any[]) ?? [];
     const cList = (cRes.data as any[]) ?? [];
     const caList = (appRes.data as any[]) ?? [];
+    const samList = (!samRes.error && Array.isArray(samRes.data) ? samRes.data : []) as any[];
+    const localSamaptaMap = readSamaptaLocalCache();
+
+    const samByCandId = new Map<string, any>();
+    samList.forEach((s) => {
+      const cid = String(s?.candidate_id || '').trim();
+      if (cid && !samByCandId.has(cid)) {
+        samByCandId.set(cid, s);
+      }
+    });
+
+    const candByNik = new Map<string, any>();
+    const candByEmail = new Map<string, any>();
+    const candByName = new Map<string, any>();
+    cList.forEach((c) => {
+      const cNik = String(c?.nik || c?.ktp_number || '').trim();
+      const cEmail = String(c?.email || '').trim().toLowerCase();
+      const cName = String(c?.full_name || '').trim().toUpperCase();
+      if (cNik) candByNik.set(cNik, c);
+      if (cEmail) candByEmail.set(cEmail, c);
+      if (cName) candByName.set(cName, c);
+    });
+
+    let autoPromotedCount = 0;
+
+    // 1. Sinkronisasi serentak seluruh kandidat di tabel candidates yang sudah LULUS Samapta
+    for (const c of cList) {
+      const cId = String(c.id || '').trim();
+      const cEmail = String(c.email || '').trim().toLowerCase();
+      const samOutcome = evaluateSamaptaOutcome(
+        c,
+        samByCandId.get(cId),
+        localSamaptaMap[cId]
+      );
+      c._samaptaOutcome = samOutcome;
+
+      if (!samOutcome.isPassed) continue;
+
+      const statusUpper = String(c.status || '').trim().toUpperCase();
+      if (statusUpper === 'REJECTED') continue;
+
+      const relatedApps = caList.filter(
+        (app) =>
+          (cId && String(app.candidate_id || '').trim() === cId) ||
+          (cEmail && String(app.applicant_email || app.email || '').trim().toLowerCase() === cEmail)
+      );
+
+      const hasUnpromotedApp = relatedApps.some(
+        (app) => String(app.status || '').trim().toUpperCase() !== 'PROMOTED'
+      );
+
+      if (statusUpper !== 'AKTIF' || hasUnpromotedApp) {
+        const curReadiness = String(c.readiness_status || '').trim().toUpperCase();
+        const nextReadiness = ['RESERVED', 'DEPLOYED'].includes(curReadiness)
+          ? curReadiness
+          : 'READY';
+
+        await supabase
+          .from('candidates')
+          .update({
+            status: 'AKTIF',
+            readiness_status: nextReadiness,
+          })
+          .eq('id', cId);
+
+        c.status = 'AKTIF';
+        c.readiness_status = nextReadiness;
+
+        if (cId) {
+          await supabase
+            .from('candidate_applications')
+            .update({ status: 'PROMOTED' })
+            .eq('candidate_id', cId);
+        }
+        if (cEmail) {
+          await supabase
+            .from('candidate_applications')
+            .update({ status: 'PROMOTED' })
+            .ilike('applicant_email', cEmail);
+        }
+
+        relatedApps.forEach((app) => {
+          app.status = 'PROMOTED';
+        });
+
+        autoPromotedCount += 1;
+      }
+    }
+
+    // 2. Sinkronisasi legacy applicants yang sudah LULUS Samapta
+    const legacyApplicants: any[] = [];
+    for (const item of rawLegacyApplicants) {
+      const lNik = String(item.nik || '').trim();
+      const lEmail = String(item.email || '').trim().toLowerCase();
+      const lName = String(item.full_name || '').trim().toUpperCase();
+      const matchedCand =
+        (lNik && candByNik.get(lNik)) ||
+        (lEmail && candByEmail.get(lEmail)) ||
+        (lName && candByName.get(lName)) ||
+        null;
+      const mId = String(matchedCand?.id || '').trim();
+      const samOutcome = evaluateSamaptaOutcome(
+        matchedCand,
+        mId ? samByCandId.get(mId) : null,
+        mId ? localSamaptaMap[mId] : null
+      );
+
+      let nextScreeningStatus = String(item.screening_status || '').trim().toUpperCase() || 'APPLIED';
+      if (samOutcome.isPassed && nextScreeningStatus !== 'PROMOTED' && nextScreeningStatus !== 'REJECTED') {
+        await supabase
+          .from('applicants')
+          .update({ screening_status: 'PROMOTED' })
+          .eq('id', item.id);
+        nextScreeningStatus = 'PROMOTED';
+        autoPromotedCount += 1;
+      }
+
+      legacyApplicants.push({
+        ...item,
+        _source: 'applicants',
+        screening_status: nextScreeningStatus,
+        samapta_passed: samOutcome.isPassed,
+        samapta_failed: samOutcome.isFailed,
+        samapta_status: samOutcome.statusLabel,
+        samapta_nkj: samOutcome.nkj,
+      });
+    }
 
     const existingKeys = new Set<string>();
     legacyApplicants.forEach((item) => {
@@ -81,10 +265,16 @@ export default function VacancyScreeningModule({
         }
       });
 
+      const samOutcome =
+        c._samaptaOutcome ||
+        evaluateSamaptaOutcome(c, samByCandId.get(cId), localSamaptaMap[cId]);
+
       const statusUpper = String(c.status || '').trim().toUpperCase();
       const isScreeningCandidate =
         relatedApps.length > 0 ||
         codeSet.size > 0 ||
+        samOutcome.isPassed ||
+        samOutcome.isFailed ||
         ['SCREENING', 'APPLIED', 'PASSED', 'REJECTED'].includes(statusUpper);
 
       if (!isScreeningCandidate) continue;
@@ -107,7 +297,7 @@ export default function VacancyScreeningModule({
         : '';
 
       const resolvedStatus =
-        statusUpper === 'AKTIF'
+        statusUpper === 'AKTIF' || samOutcome.isPassed
           ? 'PROMOTED'
           : statusUpper || latestAppStatus || 'SCREENING';
 
@@ -128,8 +318,21 @@ export default function VacancyScreeningModule({
           : { title: matchedVacancy?.title || 'Pelamar Portal' },
         vacancy_code: allCodes.join(', '),
         screening_status: resolvedStatus,
+        samapta_passed: samOutcome.isPassed,
+        samapta_failed: samOutcome.isFailed,
+        samapta_status: samOutcome.statusLabel,
+        samapta_nkj: samOutcome.nkj,
         created_at: c.created_at,
       });
+    }
+
+    if (autoPromotedCount > 0) {
+      setMsg(
+        `Integrasi Otomatis Samapta: ${autoPromotedCount} akun dengan hasil LULUS Samapta otomatis dipromosikan ke Talent Pool (PROMOTED / AKTIF).`
+      );
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('rwms:data-updated'));
+      }
     }
 
     setVacancies(vList);
@@ -141,6 +344,15 @@ export default function VacancyScreeningModule({
 
   useEffect(() => {
     loadAll();
+    const onSamaptaOrDataUpdated = () => {
+      loadAll();
+    };
+    window.addEventListener('rwms:samapta-updated', onSamaptaOrDataUpdated);
+    window.addEventListener('rwms:data-updated', onSamaptaOrDataUpdated);
+    return () => {
+      window.removeEventListener('rwms:samapta-updated', onSamaptaOrDataUpdated);
+      window.removeEventListener('rwms:data-updated', onSamaptaOrDataUpdated);
+    };
   }, []);
 
   
@@ -961,29 +1173,52 @@ export default function VacancyScreeningModule({
                           {a.screening_status}
                         </span>
                       </td>
-                      <td className="flex flex-wrap gap-1.5 px-3 py-2.5">
-                        {a.screening_status !== 'PROMOTED' && a.screening_status !== 'REJECTED' && (
-                          <>
-                            <button
-                              onClick={() => handleUpdateScreening(a, 'PASSED')}
-                              className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-1 font-medium text-blue-700 hover:bg-blue-100"
-                            >
-                              <CheckCircle2 className="h-3 w-3" /> Lulus Samapta
-                            </button>
-                            <button
-                              onClick={() => handlePromoteToCandidate(a)}
-                              className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-500"
-                            >
-                              <UserPlus className="h-3 w-3" /> Promosi ke Talent Pool
-                            </button>
-                            <button
-                              onClick={() => handleUpdateScreening(a, 'REJECTED')}
-                              className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-1 font-medium text-red-700 hover:bg-red-100"
-                            >
-                              <XCircle className="h-3 w-3" /> Tolak
-                            </button>
-                          </>
-                        )}
+                      <td className="flex flex-wrap items-center gap-1.5 px-3 py-2.5">
+                        {(a as any).samapta_passed ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            <span>
+                              Lulus Samapta{(a as any).samapta_nkj != null ? ` (NKJ ${(a as any).samapta_nkj})` : ''} • Otomatis Promosi Talent Pool
+                            </span>
+                          </span>
+                        ) : (a as any).samapta_failed ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-800">
+                            <XCircle className="h-3.5 w-3.5 text-red-600" />
+                            <span>
+                              Tidak Lulus Samapta{(a as any).samapta_nkj != null ? ` (NKJ ${(a as any).samapta_nkj})` : ''}
+                            </span>
+                          </span>
+                        ) : a.screening_status === 'PROMOTED' ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            <span>Terdaftar di Talent Pool</span>
+                          </span>
+                        ) : null}
+
+                        {a.screening_status !== 'PROMOTED' &&
+                          a.screening_status !== 'REJECTED' &&
+                          !(a as any).samapta_passed && (
+                            <>
+                              <button
+                                onClick={() => handleUpdateScreening(a, 'PASSED')}
+                                className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-1 font-medium text-blue-700 hover:bg-blue-100"
+                              >
+                                <CheckCircle2 className="h-3 w-3" /> Lulus Samapta
+                              </button>
+                              <button
+                                onClick={() => handlePromoteToCandidate(a)}
+                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-500"
+                              >
+                                <UserPlus className="h-3 w-3" /> Promosi ke Talent Pool
+                              </button>
+                              <button
+                                onClick={() => handleUpdateScreening(a, 'REJECTED')}
+                                className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-1 font-medium text-red-700 hover:bg-red-100"
+                              >
+                                <XCircle className="h-3 w-3" /> Tolak
+                              </button>
+                            </>
+                          )}
                       </td>
                     </tr>
                   );
