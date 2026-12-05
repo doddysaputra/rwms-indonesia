@@ -1,4 +1,6 @@
 'use client';
+import { useEffect as useCardVacEffect, useState as useCardVacState } from 'react';
+import { createClient as createCardVacClient } from '@/lib/supabase/client';
 import { createPortal } from 'react-dom';
 
 import { createClient } from '@/lib/supabase/client';
@@ -88,9 +90,12 @@ export default function ApplicantRegistrationCardModal({
   data,
   onClose,
 }: {
-  // AUTO_RESOLVE_CARD_VACANCY: Pastikan kode lowongan (VAC-XXXX-XXXX) selalu tampil pada kartu pendaftaran
-  const [resolvedVacancyText, setResolvedVacancyText] = useState<string>('');
-  useEffect(() => {
+  data: ApplicantCardData;
+  onClose: () => void;
+}) {
+  // AUTO_RESOLVE_CARD_VACANCY: Ambil kode & judul lowongan aktif pelamar untuk Kartu Bukti Pendaftaran
+  const [resolvedVacancyText, setResolvedVacancyText] = useCardVacState<string>('');
+  useCardVacEffect(() => {
     let active = true;
     const fetchCardVacancy = async () => {
       try {
@@ -100,10 +105,15 @@ export default function ApplicantRegistrationCardModal({
           if (active) setResolvedVacancyText(existingVac);
           return;
         }
-        const sb = createClient();
+        const sb = createCardVacClient();
         const nikVal = String(d?.nik || '').trim();
         const phoneVal = String(d?.phone || '').trim();
-        let appQuery = sb.from('applicants').select('vacancy_id').order('created_at', { ascending: false }).limit(2);
+        let appQuery = sb
+          .from('applicants')
+          .select('vacancy_id')
+          .order('created_at', { ascending: false })
+          .limit(2);
+
         if (nikVal && nikVal !== '-') {
           appQuery = appQuery.eq('nik', nikVal);
         } else if (phoneVal && phoneVal !== '-') {
@@ -111,8 +121,11 @@ export default function ApplicantRegistrationCardModal({
         } else {
           return;
         }
+
         const { data: apps } = await appQuery;
-        const vacIds = Array.from(new Set((apps || []).map((a: any) => a.vacancy_id).filter(Boolean)));
+        const vacIds = Array.from(
+          new Set((apps || []).map((a: any) => a.vacancy_id).filter(Boolean))
+        );
         if (vacIds.length === 0) return;
 
         const { data: vacs } = await sb
@@ -136,11 +149,10 @@ export default function ApplicantRegistrationCardModal({
       }
     };
     fetchCardVacancy();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [data]);
-  data: ApplicantCardData;
-  onClose: () => void;
-}) {
   const handlePrint = () => {
     window.print();
   };
