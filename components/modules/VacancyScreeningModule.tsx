@@ -50,13 +50,18 @@ export default function VacancyScreeningModule({
       .trim()
       .toUpperCase();
 
-    const rawNkj =
-      cand?.samapta_nkj ??
-      cand?.samapta_score ??
-      assessmentRow?.nilai_akhir_nkj ??
-      localEntry?.samapta_nkj ??
-      null;
-    const nkjVal = rawNkj !== null && rawNkj !== undefined && rawNkj !== '' ? Number(rawNkj) : null;
+    const nkjCandidates = [
+      cand?.samapta_nkj,
+      localEntry?.samapta_nkj,
+      assessmentRow?.nilai_akhir_nkj,
+      cand?.samapta_score,
+    ]
+      .filter((v) => v !== null && v !== undefined && v !== '')
+      .map((v) => Number(v))
+      .filter((n) => Number.isFinite(n));
+
+    const positiveNkj = nkjCandidates.find((n) => n > 0);
+    const nkjVal = positiveNkj !== undefined ? positiveNkj : null;
 
     const isFailed =
       rawStatus.startsWith('TIDAK LULUS') ||
@@ -153,6 +158,23 @@ export default function VacancyScreeningModule({
         (app) => String(app.status || '').trim().toUpperCase() !== 'PROMOTED'
       );
 
+      const needsScoreBackfill =
+        samOutcome.nkj !== null &&
+        samOutcome.nkj > 0 &&
+        Number(c.samapta_score || 0) <= 0;
+
+      if (needsScoreBackfill) {
+        await supabase
+          .from('candidates')
+          .update({
+            samapta_score: samOutcome.nkj,
+            samapta_grade: samOutcome.statusLabel || 'LULUS (MEMENUHI SYARAT)',
+          })
+          .eq('id', cId);
+        c.samapta_score = samOutcome.nkj;
+        c.samapta_grade = samOutcome.statusLabel || 'LULUS (MEMENUHI SYARAT)';
+      }
+
       if (statusUpper !== 'AKTIF' || hasUnpromotedApp) {
         const curReadiness = String(c.readiness_status || '').trim().toUpperCase();
         const nextReadiness = ['RESERVED', 'DEPLOYED'].includes(curReadiness)
@@ -164,6 +186,12 @@ export default function VacancyScreeningModule({
           .update({
             status: 'AKTIF',
             readiness_status: nextReadiness,
+            ...(samOutcome.nkj !== null && samOutcome.nkj > 0
+              ? {
+                  samapta_score: samOutcome.nkj,
+                  samapta_grade: samOutcome.statusLabel || 'LULUS (MEMENUHI SYARAT)',
+                }
+              : {}),
           })
           .eq('id', cId);
 

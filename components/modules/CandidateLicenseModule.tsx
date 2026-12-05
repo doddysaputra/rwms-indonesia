@@ -168,9 +168,16 @@ export default function CandidateLicenseModule({
               samapta_b_avg:
                 cand.samapta_b_avg ?? localEntry?.samapta_b_avg ?? null,
               samapta_nkj:
-                cand.samapta_nkj ?? localEntry?.samapta_nkj ?? null,
+                cand.samapta_nkj ??
+                localEntry?.samapta_nkj ??
+                (Number((cand as unknown as Record<string, unknown>).samapta_score) > 0
+                  ? Number((cand as unknown as Record<string, unknown>).samapta_score)
+                  : null),
               samapta_status:
-                cand.samapta_status ?? localEntry?.samapta_status ?? null,
+                cand.samapta_status ??
+                localEntry?.samapta_status ??
+                ((cand as unknown as Record<string, unknown>).samapta_grade as string | null) ??
+                null,
             };
           }
         );
@@ -308,6 +315,14 @@ export default function CandidateLicenseModule({
         samapta_nkj: samaptaResult.nilaiAkhirNKJ,
         samapta_status: samaptaResult.statusKelulusan,
       };
+
+      await supabase
+        .from('candidates')
+        .update({
+          samapta_score: samaptaResult.nilaiAkhirNKJ,
+          samapta_grade: samaptaResult.statusKelulusan,
+        })
+        .eq('id', selectedCandidateId);
 
       const { error } = await supabase
         .from('candidates')
