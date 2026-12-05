@@ -1,9 +1,10 @@
 'use client';
 
+import QRCode from 'qrcode';
 import { createPortal } from 'react-dom';
 import { createClient } from '@/lib/supabase/client';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Printer, QrCode, ShieldCheck, X } from 'lucide-react';
+import { ExternalLink, Printer, QrCode, ShieldCheck, X } from 'lucide-react';
 
 export interface ApplicantCardData {
   id?: string | null;
@@ -45,77 +46,52 @@ function extractCodesFromCardData(d?: ApplicantCardData | null): string[] {
 }
 
 /**
- * Generator Matriks QR Code Deterministik berbasis NIP untuk Cetak Kartu Bukti Pendaftaran
+ * Komponen QR Code Standar ISO/IEC 18004 yang dapat dipindai langsung kamera ponsel
  */
-function NipQrSvg({ value }: { value: string }) {
-  const grid = useMemo(() => {
-    const size = 21;
-    const matrix: boolean[][] = Array.from({ length: size }, () =>
-      Array(size).fill(false)
-    );
+function NipQrCodeBox({ nip }: { nip: string }) {
+  const [svgMarkup, setSvgMarkup] = useState<string>('');
+  const cleanNip = String(nip || 'BII-DRAFT').trim();
 
-    const drawFinder = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
-          const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          matrix[r0 + r][c0 + c] = isBorder || isCenter;
-        }
-      }
+  useEffect(() => {
+    let active = true;
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://rwms-indonesia.vercel.app';
+    const verifyUrl = `${origin}/verify/${encodeURIComponent(cleanNip)}`;
+
+    QRCode.toString(verifyUrl, {
+      type: 'svg',
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#2A1B14',
+        light: '#FFFFFF',
+      },
+    })
+      .then((svg) => {
+        if (active) setSvgMarkup(svg);
+      })
+      .catch(() => {
+        if (active) setSvgMarkup('');
+      });
+
+    return () => {
+      active = false;
     };
-
-    drawFinder(0, 0);
-    drawFinder(0, size - 7);
-    drawFinder(size - 7, 0);
-
-    let hash = 2166136261;
-    for (let i = 0; i < value.length; i++) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) {
-        const inFinder =
-          (r < 8 && c < 8) ||
-          (r < 8 && c >= size - 8) ||
-          (r >= size - 8 && c < 8);
-        if (inFinder) continue;
-
-        const seed =
-          (hash ^
-            (r * 31 +
-              c * 17 +
-              value.charCodeAt((r + c) % Math.max(1, value.length)))) >>>
-          0;
-        matrix[r][c] = seed % 2 === 0;
-      }
-    }
-
-    return matrix;
-  }, [value]);
+  }, [cleanNip]);
 
   return (
-    <svg
-      viewBox="0 0 21 21"
-      className="h-24 w-24 rounded-lg border border-stone-300 bg-white p-1.5"
-      shapeRendering="crispEdges"
-    >
-      {grid.map((row, r) =>
-        row.map((cell, c) =>
-          cell ? (
-            <rect
-              key={`${r}-${c}`}
-              x={c}
-              y={r}
-              width={1}
-              height={1}
-              fill="#2A1B14"
-            />
-          ) : null
-        )
+    <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-lg border border-stone-300 bg-white p-1">
+      {svgMarkup ? (
+        <div
+          className="h-full w-full [&>svg]:h-full [&>svg]:w-full"
+          dangerouslySetInnerHTML={{ __html: svgMarkup }}
+        />
+      ) : (
+        <QrCode className="h-10 w-10 text-stone-400" />
       )}
-    </svg>
+    </div>
   );
 }
 
@@ -130,7 +106,6 @@ export default function ApplicantRegistrationCardModal({
     window.print();
   };
 
-  // Inisialisasi langsung dari props agar langsung tampil 2 lowongan tanpa berkedip
   const [resolvedVacancyCodes, setResolvedVacancyCodes] = useState<string[]>(
     () => extractCodesFromCardData(data)
   );
@@ -176,7 +151,6 @@ export default function ApplicantRegistrationCardModal({
           }
         }
 
-        // Ambil dari candidate_applications baik berdasarkan candidate_id maupun applicant_email
         const appQueries = [];
         if (candId) {
           appQueries.push(
@@ -230,6 +204,8 @@ export default function ApplicantRegistrationCardModal({
     }
     return branchText || 'Umum';
   }, [data?.branch_label, resolvedVacancyCodes]);
+
+  const safeNip = String(data.nip || 'BII-DRAFT').trim();
 
   if (typeof document === 'undefined') return null;
   return createPortal(
@@ -312,7 +288,7 @@ export default function ApplicantRegistrationCardModal({
                 )}
               </div>
               <span className="mt-2 rounded bg-[#FAF0E6] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]">
-                {data.nip}
+                {safeNip}
               </span>
             </div>
 
@@ -373,13 +349,24 @@ export default function ApplicantRegistrationCardModal({
 
             {/* QR Code Verifikasi NIP */}
             <div className="flex flex-col items-center justify-center border-t border-dashed border-stone-300 pt-3 sm:col-span-3 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
-              <NipQrSvg value={data.nip || 'BII-DRAFT'} />
+              <NipQrCodeBox nip={safeNip} />
               <span className="mt-1.5 text-center font-mono text-[10px] font-extrabold text-[#3B261D]">
-                {data.nip}
+                {safeNip}
               </span>
               <span className="text-center text-[9px] text-stone-500">
                 Pindai QR untuk Verifikasi NIP
               </span>
+              {data.nip && (
+                <a
+                  href={`/verify/${encodeURIComponent(safeNip)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-flex items-center gap-0.5 text-[9px] font-bold text-[#9A6351] underline hover:text-[#3B261D] print:hidden"
+                >
+                  <span>Uji Verifikasi</span>
+                  <ExternalLink className="h-2.5 w-2.5" />
+                </a>
+              )}
             </div>
           </div>
 
