@@ -343,14 +343,67 @@ export default function CandidateLicenseModule({
         }
       }
 
+      const upperKelulusan = String(samaptaResult.statusKelulusan || '').trim().toUpperCase();
+      const isPassedSamapta =
+        upperKelulusan.startsWith('LULUS') || upperKelulusan.startsWith('MEMENUHI');
+
+      let autoPromotedNote = '';
+      if (isPassedSamapta) {
+        const candRecord = selectedCandidate as unknown as Record<string, unknown> | null;
+        const currentReadiness = String(candRecord?.readiness_status || '').trim().toUpperCase();
+        const nextReadiness = ['RESERVED', 'DEPLOYED'].includes(currentReadiness)
+          ? currentReadiness
+          : 'READY';
+
+        await supabase
+          .from('candidates')
+          .update({
+            status: 'AKTIF',
+            readiness_status: nextReadiness,
+          })
+          .eq('id', selectedCandidateId);
+
+        await supabase
+          .from('candidate_applications')
+          .update({ status: 'PROMOTED' })
+          .eq('candidate_id', selectedCandidateId);
+
+        const candEmail = String(candRecord?.email || '').trim();
+        if (candEmail) {
+          await supabase
+            .from('candidate_applications')
+            .update({ status: 'PROMOTED' })
+            .ilike('applicant_email', candEmail);
+          await supabase
+            .from('applicants')
+            .update({ screening_status: 'PROMOTED' })
+            .ilike('email', candEmail);
+        }
+
+        const candNik = String(candRecord?.nik || candRecord?.ktp_number || '').trim();
+        if (candNik) {
+          await supabase
+            .from('applicants')
+            .update({ screening_status: 'PROMOTED' })
+            .eq('nik', candNik);
+        }
+
+        autoPromotedNote = ' & otomatis dipromosikan ke Talent Pool (Status: PROMOTED / AKTIF)';
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('rwms:samapta-updated'));
+        window.dispatchEvent(new Event('rwms:data-updated'));
+      }
+
       const targetLabel = selectedCandidate
         ? `${selectedCandidate.nip ? selectedCandidate.nip + ' - ' : ''}${selectedCandidate.full_name}`
         : 'Tenaga Kerja';
 
       setSuccessMsg(
         isEditingExistingSamapta
-          ? `Revisi Data Nilai Samapta untuk ${targetLabel} (NKJ Baru: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil diperbarui di tabel integrasi.`
-          : `Data Nilai Samapta untuk ${targetLabel} (NKJ: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil disimpan dan diperbarui di tabel integrasi.`
+          ? `Revisi Data Nilai Samapta untuk ${targetLabel} (NKJ Baru: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil diperbarui${autoPromotedNote}.`
+          : `Data Nilai Samapta untuk ${targetLabel} (NKJ: ${samaptaResult.nilaiAkhirNKJ} - ${samaptaResult.statusKelulusan}) berhasil disimpan${autoPromotedNote}.`
       );
 
       await loadIntegratedData();
