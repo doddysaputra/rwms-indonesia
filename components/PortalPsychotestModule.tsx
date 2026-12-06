@@ -1408,7 +1408,7 @@ export default function PortalPsychotestModule({
               <strong>Kesiapan Daya Perangkat:</strong> Persiapkan baterai perangkat yang cukup, atau pertimbangkan sambil <em>charge</em> perangkat, agar tidak mengganggu berlangsungnya tes online ini.
             </li>
             <li>
-              <strong>Kesempatan 1 Kali dalam 3 Bulan:</strong> Anda hanya dapat menjalankan <strong>1 kali tes online dalam waktu 3 bulan</strong>. Oleh karena demikian, kerjakan tes online ini dengan sungguh-sungguh pada kesempatan pertama.
+              <strong>Kesempatan 1 Kali dalam 3 Bulan (Berlaku untuk Seluruh Lamaran):</strong> Anda hanya dapat menjalankan <strong>1 kali tes online dalam waktu 3 bulan</strong> yang berlaku menyeluruh untuk semua posisi/lowongan yang Anda lamar pada akun ini (termasuk apabila sesi dihentikan karena pelanggaran integritas). Oleh karena demikian, kerjakan tes online ini dengan sungguh-sungguh pada kesempatan pertama.
             </li>
             <li>
               <strong>Timer Otomatis:</strong> Setiap subtes memiliki batas waktu mundur. Jika waktu subtes habis, sistem otomatis berpindah ke subtes berikutnya dan mengirim jawaban akhir secara otomatis pada subtes terakhir.
@@ -1439,7 +1439,7 @@ export default function PortalPsychotestModule({
               className="mt-0.5 h-4 w-4 rounded border-stone-300 text-[#3B261D]"
             />
             <span className="text-xs">
-              Saya menyatakan perangkat saya memiliki kamera depan yang berfungsi, baterai mencukupi, akan mengerjakan Psikotes ini secara jujur &amp; mandiri, memahami batas 1 kali tes dalam 3 bulan, serta bersedia menerima sanksi gugur otomatis apabila meninggalkan halaman ujian.
+              Saya menyatakan perangkat saya memiliki kamera depan yang berfungsi, baterai mencukupi, akan mengerjakan Psikotes ini secara jujur &amp; mandiri, memahami batas 1 kali tes dalam 3 bulan untuk seluruh lowongan pada akun ini, serta bersedia menerima sanksi gugur otomatis apabila meninggalkan halaman ujian.
             </span>
           </label>
         </div>
