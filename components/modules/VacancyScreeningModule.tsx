@@ -1,6 +1,7 @@
 'use client';
 import { triggerSelectionStatusEmail } from '@/lib/notifySelectionClient';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
+import PsychotestBadge from '@/components/PsychotestBadge';
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -1165,6 +1166,14 @@ export default function VacancyScreeningModule({
                       <td className="px-3 py-2.5">
                         <div className="font-semibold text-slate-900">{a.full_name}</div>
                         <div className="font-mono text-[11px] text-slate-500">NIK: {a.nik}</div>
+                        <div className="mt-1">
+                          <PsychotestBadge
+                            candidateId={a.id}
+                            nik={a.nik}
+                            email={a.email}
+                            fullName={a.full_name}
+                          />
+                        </div>
                       </td>
                       <td className="px-3 py-2.5">
                         <div>{a.positions?.title}</div>

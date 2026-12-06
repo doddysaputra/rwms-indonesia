@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import CandidateProfileForm from '@/components/modules/CandidateProfileForm';
+import PortalPsychotestModule from '@/components/PortalPsychotestModule';
 import { GlobalCopyrightFooter } from '@/components/BrandChrome';
 import {
   AlertTriangle,
   ArrowLeft,
+  BrainCircuit,
   Briefcase,
   Building2,
   Calendar,
@@ -89,7 +91,7 @@ function PortalInnerContent() {
   const [checkingAuth, setCheckingAuth] = useState<boolean>(true);
   const [userEmail, setUserEmail] = useState<string>('');
   const [userFullName, setUserFullName] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'form' | 'status'>('form');
+  const [activeTab, setActiveTab] = useState<'form' | 'psychotest' | 'status'>('form');
 
   const [vacancies, setVacancies] = useState<VacancyOption[]>(
     FALLBACK_VACANCY_OPTIONS
@@ -771,6 +773,19 @@ function PortalInnerContent() {
 
               <button
                 type="button"
+                onClick={() => setActiveTab('psychotest')}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${
+                  activeTab === 'psychotest'
+                    ? 'bg-[#3B261D] text-[#E2A97E] shadow-sm'
+                    : 'text-[#5C3D30] hover:bg-white/70'
+                }`}
+              >
+                <BrainCircuit className="h-4 w-4" />
+                <span>Psikotes Online</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('status')}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${
                   activeTab === 'status'
@@ -870,6 +885,18 @@ function PortalInnerContent() {
               />
             </div>
           </div>
+        ) : activeTab === 'psychotest' ? (
+          <PortalPsychotestModule
+            candidate={existingCandidate}
+            userEmail={userEmail}
+            userFullName={userFullName}
+            appliedVacancies={appliedVacancies}
+            vacancies={vacancies}
+            onGoToProfileForm={() => setActiveTab('form')}
+            onAssessmentCompleted={async () => {
+              await loadApplicantState(userEmail);
+            }}
+          />
         ) : (
           /* Tab Pantau Status Seleksi — Rincian Detail per Lowongan */
           <div className="space-y-6">

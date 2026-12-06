@@ -9,6 +9,7 @@ import BankAccountModule from '@/components/modules/BankAccountModule';
 import SatpamKtaModule from '@/components/modules/SatpamKtaModule';
 import BodyCheckModule from '@/components/modules/BodyCheckModule';
 import CandidateLicenseModule from '@/components/modules/CandidateLicenseModule';
+import PsychotestModule from '@/components/modules/PsychotestModule';
 import VacancyScreeningModule from '@/components/modules/VacancyScreeningModule';
 import ClientUserModule from '@/components/modules/ClientUserModule';
 import AreaBranchModule from '@/components/modules/AreaBranchModule';
@@ -18,6 +19,7 @@ import WorkforceMonitoringModule from '@/components/modules/WorkforceMonitoringM
 import StaffAccountModule from '@/components/modules/StaffAccountModule';
 import {
   Activity,
+  BrainCircuit,
   Briefcase,
   Building2,
   ClipboardCheck,
@@ -45,7 +47,7 @@ type TabKey =
   | 'talent-pool'
   | 'bank-accounts'
   | 'satpam-kta'
-  | 'body-check' | 'licenses'
+  | 'body-check' | 'licenses' | 'psychotest'
   | 'screening'
   | 'client-users'
   | 'area-branch'
@@ -65,6 +67,7 @@ const NAV_TABS: Array<{
   { key: 'satpam-kta', label: 'KTA Satpam', icon: ShieldCheck },
   { key: 'body-check', label: 'Cek Fisik', icon: Stethoscope },
   { key: 'licenses', label: 'Lisensi & Samapta', icon: ShieldAlert },
+  { key: 'psychotest', label: 'Psikotes Online', icon: BrainCircuit },
   { key: 'screening', label: 'Screening Pelamar', icon: ClipboardCheck },
   { key: 'client-users', label: 'Database User', icon: Building2 },
   { key: 'area-branch', label: 'Area & Cabang', icon: Globe2 },
@@ -309,6 +312,8 @@ export default function DashboardClientShell({
         )}
 
         {activeTab === 'licenses' && <CandidateLicenseModule userRole={effectiveRole} userBranchId={userBranchId} onNavigate={handleNavigateToModule} />}
+
+        {activeTab === 'psychotest' && <PsychotestModule userRole={effectiveRole} userBranchId={userBranchId} />}
 
         {activeTab === 'screening' && <VacancyScreeningModule userRole={effectiveRole} userBranchId={userBranchId} onNavigateToModule={handleNavigateToModule} />}
 
