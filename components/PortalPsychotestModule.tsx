@@ -103,15 +103,21 @@ export default function PortalPsychotestModule({
   onGoToProfileForm,
   onAssessmentCompleted,
 }: PortalPsychotestModuleProps) {
-  const supabase = createClient();
+  // Memoize Supabase client agar referensi stabil dan tidak memicu infinite useEffect loop
+  const supabase = useMemo(() => createClient(), []);
 
   const candidateId = candidate?.id ? String(candidate.id) : '';
   const candidateName = String(
     candidate?.full_name || userFullName || userEmail || 'Peserta'
   );
   const candidateNik = String(candidate?.nik || candidate?.ktp_number || '');
+  const candidateCompletedAt = candidate?.psychotest_completed_at
+    ? String(candidate.psychotest_completed_at)
+    : null;
+  const firstAppliedCode = appliedVacancies[0] || '';
 
   const [loadingRecord, setLoadingRecord] = useState<boolean>(true);
+  const hasLoadedOnceRef = useRef<boolean>(false);
   const [existingAssessment, setExistingAssessment] =
     useState<PsychogramAssessmentRecord | null>(null);
   const [cooldownInfo, setCooldownInfo] = useState<CooldownInfo | null>(null);
@@ -119,7 +125,7 @@ export default function PortalPsychotestModule({
 
   // Pilihan posisi tujuan tes
   const [selectedCodeForTest, setSelectedCodeForTest] = useState<string>(
-    appliedVacancies[0] ||
+    firstAppliedCode ||
       String(candidate?.vacancy_code || '').split(',')[0]?.trim() ||
       ''
   );
@@ -212,10 +218,10 @@ export default function PortalPsychotestModule({
   }, [subtestTimeSpent]);
 
   useEffect(() => {
-    if (!selectedCodeForTest && appliedVacancies.length > 0) {
-      setSelectedCodeForTest(appliedVacancies[0]);
+    if (!selectedCodeForTest && firstAppliedCode) {
+      setSelectedCodeForTest(firstAppliedCode);
     }
-  }, [appliedVacancies, selectedCodeForTest]);
+  }, [firstAppliedCode, selectedCodeForTest]);
 
   const resolvedPositionTitle = useMemo(() => {
     const cleanCode = String(selectedCodeForTest || '').trim().toUpperCase();
@@ -241,10 +247,15 @@ export default function PortalPsychotestModule({
   // Muat status psikotes kandidat & hitung pembatasan 3 bulan dari tes terakhir
   const loadExistingAssessment = useCallback(async () => {
     if (!candidateId && !userEmail && !candidateNik) {
+      hasLoadedOnceRef.current = true;
       setLoadingRecord(false);
       return;
     }
-    setLoadingRecord(true);
+
+    if (!hasLoadedOnceRef.current) {
+      setLoadingRecord(true);
+    }
+
     try {
       let query = supabase
         .from('psychotest_assessments')
@@ -268,14 +279,10 @@ export default function PortalPsychotestModule({
           return st === 'COMPLETED' || st === 'DISQUALIFIED';
         }) || null;
 
-      const candidateFallbackDate = candidate?.psychotest_completed_at
-        ? String(candidate.psychotest_completed_at)
-        : null;
-
       const latestTimestamp =
         finishedRow?.completed_at ||
         finishedRow?.started_at ||
-        candidateFallbackDate ||
+        candidateCompletedAt ||
         null;
 
       const cd = computeThreeMonthCooldown(latestTimestamp);
@@ -284,17 +291,15 @@ export default function PortalPsychotestModule({
       if (finishedRow) {
         setExistingAssessment(finishedRow);
         setExamPhase('FINISHED');
-      } else if (cd?.isLocked) {
-        setExistingAssessment(null);
-        setExamPhase('IDLE');
       } else {
         setExistingAssessment(null);
         setExamPhase('IDLE');
       }
     } finally {
+      hasLoadedOnceRef.current = true;
       setLoadingRecord(false);
     }
-  }, [candidateId, userEmail, candidateNik, candidate, supabase]);
+  }, [candidateId, userEmail, candidateNik, candidateCompletedAt, supabase]);
 
   useEffect(() => {
     loadExistingAssessment();
@@ -440,9 +445,8 @@ export default function PortalPsychotestModule({
       const latestTs =
         latestItem?.completed_at ||
         latestItem?.started_at ||
-        (candidate?.psychotest_completed_at
-          ? String(candidate.psychotest_completed_at)
-          : null);
+        candidateCompletedAt ||
+        null;
 
       const freshCooldown = computeThreeMonthCooldown(latestTs);
       if (freshCooldown?.isLocked) {
