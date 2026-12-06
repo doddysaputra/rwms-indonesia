@@ -14,6 +14,7 @@ import PsychogramReportModal, {
 } from '@/components/PsychogramReportModal';
 import {
   AlertTriangle,
+  ArrowDownCircle,
   ArrowLeft,
   ArrowRight,
   BatteryCharging,
@@ -26,10 +27,11 @@ import {
   Download,
   EyeOff,
   FileCheck2,
+  Info,
   Lock,
   Play,
-  RefreshCw,
   ShieldAlert,
+  XCircle,
 } from 'lucide-react';
 
 interface VacancyOption {
@@ -56,6 +58,16 @@ interface CooldownInfo {
   remainingDays: number;
 }
 
+interface VacancyPsychotestSummaryRow {
+  vacancyCode: string;
+  positionTitle: string;
+  location: string;
+  jobFamily: JobFamilyKey;
+  assessment: PsychogramAssessmentRecord | null;
+  cooldown: CooldownInfo | null;
+  isGlobalDisqLocked: boolean;
+}
+
 function formatTimer(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
   const m = Math.floor(safe / 60);
@@ -71,7 +83,9 @@ function formatIndoDateFull(dateObj: Date): string {
   });
 }
 
-function computeThreeMonthCooldown(rawTimestamp?: string | null): CooldownInfo | null {
+function computeThreeMonthCooldown(
+  rawTimestamp?: string | null
+): CooldownInfo | null {
   if (!rawTimestamp) return null;
   const lastDate = new Date(rawTimestamp);
   if (Number.isNaN(lastDate.getTime())) return null;
@@ -110,17 +124,17 @@ export default function PortalPsychotestModule({
     candidate?.full_name || userFullName || userEmail || 'Peserta'
   );
   const candidateNik = String(candidate?.nik || candidate?.ktp_number || '');
-  const candidateCompletedAt = candidate?.psychotest_completed_at
-    ? String(candidate.psychotest_completed_at)
-    : null;
   const firstAppliedCode = appliedVacancies[0] || '';
 
   const [loadingRecord, setLoadingRecord] = useState<boolean>(true);
   const hasLoadedOnceRef = useRef<boolean>(false);
-  const [existingAssessment, setExistingAssessment] =
+  const [allAssessments, setAllAssessments] = useState<
+    PsychogramAssessmentRecord[]
+  >([]);
+  const [selectedReportModal, setSelectedReportModal] =
     useState<PsychogramAssessmentRecord | null>(null);
-  const [cooldownInfo, setCooldownInfo] = useState<CooldownInfo | null>(null);
-  const [showPsikogramModal, setShowPsikogramModal] = useState<boolean>(false);
+  const [justCompletedRecord, setJustCompletedRecord] =
+    useState<PsychogramAssessmentRecord | null>(null);
 
   // Pilihan posisi tujuan tes
   const [selectedCodeForTest, setSelectedCodeForTest] = useState<string>(
@@ -130,6 +144,7 @@ export default function PortalPsychotestModule({
   );
   const [manualJobFamily, setManualJobFamily] = useState<JobFamilyKey | ''>('');
   const [agreedIntegrity, setAgreedIntegrity] = useState<boolean>(false);
+  const examConfigSectionRef = useRef<HTMLDivElement | null>(null);
 
   // State Kamera Depan / Webcam
   const cameraStreamRef = useRef<MediaStream | null>(null);
@@ -139,10 +154,8 @@ export default function PortalPsychotestModule({
   const [startingExam, setStartingExam] = useState<boolean>(false);
 
   // State Ujian Aktif
-  const [examPhase, setExamPhase] = useState<'IDLE' | 'RUNNING' | 'FINISHED'>(
-    'IDLE'
-  );
-  const examPhaseRef = useRef<'IDLE' | 'RUNNING' | 'FINISHED'>('IDLE');
+  const [examPhase, setExamPhase] = useState<'IDLE' | 'RUNNING'>('IDLE');
+  const examPhaseRef = useRef<'IDLE' | 'RUNNING'>('IDLE');
   const [activeAssessmentId, setActiveAssessmentId] = useState<string | null>(
     null
   );
@@ -221,39 +234,8 @@ export default function PortalPsychotestModule({
     answersRef.current = answers;
   }, [answers]);
 
-  useEffect(() => {
-    if (!selectedCodeForTest && firstAppliedCode) {
-      setSelectedCodeForTest(firstAppliedCode);
-    }
-  }, [firstAppliedCode, selectedCodeForTest]);
-
-  const resolvedPositionTitle = useMemo(() => {
-    const cleanCode = String(selectedCodeForTest || '').trim().toUpperCase();
-    const matchedVac = vacancies.find(
-      (v) => String(v.code || '').trim().toUpperCase() === cleanCode
-    );
-    if (matchedVac?.title) return matchedVac.title;
-    if (candidate?.position_title) return String(candidate.position_title);
-    if (candidate?.desired_position) return String(candidate.desired_position);
-    return 'Tenaga Kerja Operasional';
-  }, [selectedCodeForTest, vacancies, candidate]);
-
-  const activeJobFamily: JobFamilyKey = useMemo(() => {
-    if (manualJobFamily) return manualJobFamily;
-    return detectJobFamily(resolvedPositionTitle, selectedCodeForTest);
-  }, [manualJobFamily, resolvedPositionTitle, selectedCodeForTest]);
-
-  const battery = useMemo(
-    () => getPsychotestBattery(activeJobFamily),
-    [activeJobFamily]
-  );
-  const batteryRef = useRef(battery);
-  useEffect(() => {
-    batteryRef.current = battery;
-  }, [battery]);
-
-  // Muat status psikotes kandidat & hitung pembatasan 3 bulan dari tes terakhir
-  const loadExistingAssessment = useCallback(async () => {
+  // Muat seluruh riwayat psikotes kandidat dari Supabase
+  const loadExistingAssessments = useCallback(async () => {
     if (examPhaseRef.current === 'RUNNING') return;
 
     if (!candidateId && !userEmail && !candidateNik) {
@@ -271,7 +253,7 @@ export default function PortalPsychotestModule({
         .from('psychotest_assessments')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(5);
+        .limit(20);
 
       if (candidateId) {
         query = query.eq('candidate_id', candidateId);
@@ -282,40 +264,204 @@ export default function PortalPsychotestModule({
       }
 
       const { data, error } = await query;
-      if ((examPhaseRef.current as 'IDLE' | 'RUNNING' | 'FINISHED') === 'RUNNING') return;
+      if ((examPhaseRef.current as 'IDLE' | 'RUNNING') === 'RUNNING') return;
 
-      const rows = (!error && Array.isArray(data) ? data : []) as PsychogramAssessmentRecord[];
-      const finishedRow =
-        rows.find((r) => {
-          const st = String(r.status || '').toUpperCase();
-          return st === 'COMPLETED' || st === 'DISQUALIFIED';
-        }) || null;
+      const rows = (!error && Array.isArray(data)
+        ? data
+        : []) as PsychogramAssessmentRecord[];
+      const finishedRows = rows.filter((r) => {
+        const st = String(r.status || '').toUpperCase();
+        return st === 'COMPLETED' || st === 'DISQUALIFIED';
+      });
 
-      const latestTimestamp =
-        finishedRow?.completed_at ||
-        finishedRow?.started_at ||
-        candidateCompletedAt ||
-        null;
-
-      const cd = computeThreeMonthCooldown(latestTimestamp);
-      setCooldownInfo(cd);
-
-      if (finishedRow) {
-        setExistingAssessment(finishedRow);
-        setExamPhase('FINISHED');
-      } else {
-        setExistingAssessment(null);
-        setExamPhase('IDLE');
-      }
+      setAllAssessments(finishedRows);
     } finally {
       hasLoadedOnceRef.current = true;
       setLoadingRecord(false);
     }
-  }, [candidateId, userEmail, candidateNik, candidateCompletedAt, supabase]);
+  }, [candidateId, userEmail, candidateNik, supabase]);
 
   useEffect(() => {
-    loadExistingAssessment();
-  }, [loadExistingAssessment]);
+    loadExistingAssessments();
+  }, [loadExistingAssessments]);
+
+  // Cek apakah ada pelanggaran integritas global (gugur 3x keluar tab dalam 3 bulan terakhir)
+  const globalIntegrityDisqInfo = useMemo(() => {
+    for (const row of allAssessments) {
+      const isDisq =
+        String(row.status || '').toUpperCase() === 'DISQUALIFIED' ||
+        Number(row.tab_leave_count || 0) >= 3;
+      if (isDisq) {
+        const cd = computeThreeMonthCooldown(
+          row.completed_at || row.started_at || null
+        );
+        if (cd?.isLocked) {
+          return {
+            record: row,
+            cooldown: cd,
+          };
+        }
+      }
+    }
+    return null;
+  }, [allAssessments]);
+
+  // Susun ringkasan status per lowongan yang dilamar
+  const vacancySummaryRows: VacancyPsychotestSummaryRow[] = useMemo(() => {
+    const codeList: string[] = [];
+    for (const c of appliedVacancies) {
+      const norm = String(c || '').trim().toUpperCase();
+      if (norm && !codeList.includes(norm)) codeList.push(norm);
+    }
+    for (const r of allAssessments) {
+      const norm = String(r.vacancy_code || '').trim().toUpperCase();
+      if (norm && !codeList.includes(norm)) codeList.push(norm);
+    }
+
+    return codeList.map((code) => {
+      const vacMeta = vacancies.find(
+        (v) => String(v.code || '').trim().toUpperCase() === code
+      );
+      const positionTitle =
+        vacMeta?.title ||
+        String(candidate?.position_title || 'Posisi Dilamar');
+      const location = vacMeta?.location || '-';
+      const jobFamily = detectJobFamily(positionTitle, code);
+
+      // Cari record tes untuk kode lowongan ini (atau record lama tanpa vacancy_code jika hanya 1 lowongan)
+      let matchedAssessment =
+        allAssessments.find(
+          (r) => String(r.vacancy_code || '').trim().toUpperCase() === code
+        ) || null;
+
+      if (
+        !matchedAssessment &&
+        codeList.length === 1 &&
+        allAssessments.length > 0
+      ) {
+        matchedAssessment = allAssessments[0];
+      }
+
+      const cooldown = matchedAssessment
+        ? computeThreeMonthCooldown(
+            matchedAssessment.completed_at ||
+              matchedAssessment.started_at ||
+              null
+          )
+        : null;
+
+      return {
+        vacancyCode: code,
+        positionTitle,
+        location,
+        jobFamily,
+        assessment: matchedAssessment,
+        cooldown,
+        isGlobalDisqLocked: Boolean(globalIntegrityDisqInfo),
+      };
+    });
+  }, [
+    appliedVacancies,
+    allAssessments,
+    vacancies,
+    candidate,
+    globalIntegrityDisqInfo,
+  ]);
+
+  // Otomatis pilih lowongan yang belum dites jika lowongan aktif saat ini sudah selesai dites
+  useEffect(() => {
+    if (vacancySummaryRows.length === 0) return;
+
+    const currentUpper = String(selectedCodeForTest || '').trim().toUpperCase();
+    const currentRow = vacancySummaryRows.find(
+      (r) => r.vacancyCode === currentUpper
+    );
+    const nextUntestedRow = vacancySummaryRows.find(
+      (r) => !r.cooldown?.isLocked && !r.isGlobalDisqLocked
+    );
+
+    if (!currentRow && nextUntestedRow) {
+      setSelectedCodeForTest(nextUntestedRow.vacancyCode);
+      setManualJobFamily('');
+      return;
+    }
+
+    if (currentRow?.cooldown?.isLocked && nextUntestedRow) {
+      setSelectedCodeForTest(nextUntestedRow.vacancyCode);
+      setManualJobFamily('');
+    }
+  }, [vacancySummaryRows, selectedCodeForTest]);
+
+  const activeSelectedSummary = useMemo(() => {
+    const cleanCode = String(selectedCodeForTest || '').trim().toUpperCase();
+    return (
+      vacancySummaryRows.find((r) => r.vacancyCode === cleanCode) || null
+    );
+  }, [vacancySummaryRows, selectedCodeForTest]);
+
+  const resolvedPositionTitle = useMemo(() => {
+    if (activeSelectedSummary?.positionTitle) {
+      return activeSelectedSummary.positionTitle;
+    }
+    const cleanCode = String(selectedCodeForTest || '').trim().toUpperCase();
+    const matchedVac = vacancies.find(
+      (v) => String(v.code || '').trim().toUpperCase() === cleanCode
+    );
+    if (matchedVac?.title) return matchedVac.title;
+    if (candidate?.position_title) return String(candidate.position_title);
+    if (candidate?.desired_position) return String(candidate.desired_position);
+    return 'Tenaga Kerja Operasional';
+  }, [activeSelectedSummary, selectedCodeForTest, vacancies, candidate]);
+
+  const activeJobFamily: JobFamilyKey = useMemo(() => {
+    if (manualJobFamily) return manualJobFamily;
+    return detectJobFamily(resolvedPositionTitle, selectedCodeForTest);
+  }, [manualJobFamily, resolvedPositionTitle, selectedCodeForTest]);
+
+  const battery = useMemo(
+    () => getPsychotestBattery(activeJobFamily),
+    [activeJobFamily]
+  );
+  const batteryRef = useRef(battery);
+  useEffect(() => {
+    batteryRef.current = battery;
+  }, [battery]);
+
+  // Status penguncian untuk lowongan yang sedang dipilih di dropdown
+  const activeSelectionLock = useMemo(() => {
+    if (globalIntegrityDisqInfo) {
+      return {
+        isLocked: true,
+        reason: 'DISQUALIFIED' as const,
+        cooldown: globalIntegrityDisqInfo.cooldown,
+      };
+    }
+    if (activeSelectedSummary?.cooldown?.isLocked) {
+      return {
+        isLocked: true,
+        reason: 'COMPLETED_COOLDOWN' as const,
+        cooldown: activeSelectedSummary.cooldown,
+      };
+    }
+    return {
+      isLocked: false,
+      reason: null,
+      cooldown: null,
+    };
+  }, [globalIntegrityDisqInfo, activeSelectedSummary]);
+
+  const completedVacancyCount = useMemo(
+    () => vacancySummaryRows.filter((r) => Boolean(r.assessment)).length,
+    [vacancySummaryRows]
+  );
+
+  const remainingUntestedRows = useMemo(
+    () =>
+      vacancySummaryRows.filter(
+        (r) => !r.cooldown?.isLocked && !r.isGlobalDisqLocked
+      ),
+    [vacancySummaryRows]
+  );
 
   const recordCurrentSubtestElapsed = useCallback(() => {
     const activeBattery = batteryRef.current;
@@ -352,6 +498,10 @@ export default function PortalPsychotestModule({
         );
 
         const completedAt = new Date().toISOString();
+        const normalizedCode = selectedCodeForTest
+          ? String(selectedCodeForTest).trim().toUpperCase()
+          : null;
+
         const payload = {
           candidate_id: candidateId || null,
           candidate_nik: candidateNik || null,
@@ -363,7 +513,7 @@ export default function PortalPsychotestModule({
             : null,
           position_title: resolvedPositionTitle,
           job_family: batteryRef.current.jobFamily,
-          vacancy_code: selectedCodeForTest || null,
+          vacancy_code: normalizedCode,
           status: evalResult.status,
           recommendation: evalResult.recommendation,
           total_score: evalResult.totalScore,
@@ -417,10 +567,13 @@ export default function PortalPsychotestModule({
           window.dispatchEvent(new Event('rwms:psychotest-updated'));
         }
 
-        setCooldownInfo(computeThreeMonthCooldown(completedAt));
-        setExistingAssessment(savedRecord);
-        setExamPhase('FINISHED');
+        setJustCompletedRecord(savedRecord);
+        setAgreedIntegrity(false);
         setIntegrityWarningModal(null);
+        examPhaseRef.current = 'IDLE';
+        setExamPhase('IDLE');
+
+        await loadExistingAssessments();
 
         if (typeof onAssessmentCompleted === 'function') {
           await onAssessmentCompleted();
@@ -433,15 +586,16 @@ export default function PortalPsychotestModule({
     [
       recordCurrentSubtestElapsed,
       stopCameraStream,
+      selectedCodeForTest,
       candidateId,
       candidateNik,
       userEmail,
       candidateName,
       candidate,
       resolvedPositionTitle,
-      selectedCodeForTest,
       activeAssessmentId,
       supabase,
+      loadExistingAssessments,
       onAssessmentCompleted,
     ]
   );
@@ -461,7 +615,10 @@ export default function PortalPsychotestModule({
 
       if (nextIdx < activeBattery.subtests.length) {
         const nextSub = activeBattery.subtests[nextIdx];
-        const nextDurationSec = Math.max(10, Number(nextSub.durationSec) || 240);
+        const nextDurationSec = Math.max(
+          10,
+          Number(nextSub.durationSec) || 240
+        );
         const nowMs = Date.now();
 
         subtestStartTimeMsRef.current = nowMs;
@@ -493,18 +650,22 @@ export default function PortalPsychotestModule({
 
   // Mulai Ujian Online: Validasi Batas 3 Bulan + Otomatis Nyalakan Kamera Depan
   const handleStartExam = async () => {
-    if (!agreedIntegrity || startingExam) return;
+    if (!agreedIntegrity || startingExam || activeSelectionLock.isLocked) return;
     setCameraError(null);
     setStartingExam(true);
 
     try {
-      // 1. Validasi ulang batas 1 kali tes dalam 3 bulan terakhir langsung ke database
+      const normalizedCode = selectedCodeForTest
+        ? String(selectedCodeForTest).trim().toUpperCase()
+        : '';
+
+      // 1. Validasi ulang di database: cek pelanggaran integritas global & riwayat tes lowongan ini
       let checkQuery = supabase
         .from('psychotest_assessments')
-        .select('id, status, completed_at, started_at')
+        .select('id, vacancy_code, status, tab_leave_count, completed_at, started_at')
         .in('status', ['COMPLETED', 'DISQUALIFIED'])
         .order('completed_at', { ascending: false })
-        .limit(1);
+        .limit(20);
 
       if (candidateId) {
         checkQuery = checkQuery.eq('candidate_id', candidateId);
@@ -513,24 +674,53 @@ export default function PortalPsychotestModule({
       }
 
       const { data: latestList } = await checkQuery;
-      const latestItem = Array.isArray(latestList) ? latestList[0] : null;
-      const latestTs =
-        latestItem?.completed_at ||
-        latestItem?.started_at ||
-        candidateCompletedAt ||
-        null;
+      const rows = Array.isArray(latestList) ? latestList : [];
 
-      const freshCooldown = computeThreeMonthCooldown(latestTs);
-      if (freshCooldown?.isLocked) {
-        setCooldownInfo(freshCooldown);
-        setCameraError(
-          `Akses ditolak: Anda terakhir mengikuti Psikotes Online pada ${formatIndoDateFull(
-            freshCooldown.lastTestDate
-          )}. Sesuai ketentuan, Anda hanya dapat melaksanakan tes 1 kali dalam 3 bulan dan baru dapat mengikuti tes kembali mulai ${formatIndoDateFull(
-            freshCooldown.nextEligibleDate
-          )}.`
+      for (const r of rows) {
+        const isDisq =
+          String(r.status || '').toUpperCase() === 'DISQUALIFIED' ||
+          Number(r.tab_leave_count || 0) >= 3;
+        if (isDisq) {
+          const disqCd = computeThreeMonthCooldown(
+            r.completed_at || r.started_at || null
+          );
+          if (disqCd?.isLocked) {
+            setCameraError(
+              `Akses ditolak: Akun Anda tercatat gugur pelanggaran integritas pada ${formatIndoDateFull(
+                disqCd.lastTestDate
+              )} dan baru dapat mengikuti tes kembali mulai ${formatIndoDateFull(
+                disqCd.nextEligibleDate
+              )}.`
+            );
+            await loadExistingAssessments();
+            return;
+          }
+        }
+      }
+
+      const sameVacancyRow = normalizedCode
+        ? rows.find(
+            (r) =>
+              String(r.vacancy_code || '').trim().toUpperCase() ===
+              normalizedCode
+          )
+        : rows[0];
+
+      if (sameVacancyRow) {
+        const vacCd = computeThreeMonthCooldown(
+          sameVacancyRow.completed_at || sameVacancyRow.started_at || null
         );
-        return;
+        if (vacCd?.isLocked) {
+          setCameraError(
+            `Akses ditolak: Anda sudah menyelesaikan Psikotes Online untuk lowongan ${normalizedCode} pada ${formatIndoDateFull(
+              vacCd.lastTestDate
+            )}. Tes ulang untuk lowongan yang sama baru tersedia mulai ${formatIndoDateFull(
+              vacCd.nextEligibleDate
+            )}.`
+          );
+          await loadExistingAssessments();
+          return;
+        }
       }
 
       // 2. Wajib nyalakan kamera depan / webcam sebelum ujian dimulai
@@ -587,7 +777,10 @@ export default function PortalPsychotestModule({
         return;
       }
 
-      const firstDurationSec = Math.max(10, Number(firstSub.durationSec) || 240);
+      const firstDurationSec = Math.max(
+        10,
+        Number(firstSub.durationSec) || 240
+      );
       const startMs = Date.now();
       const nowIso = new Date(startMs).toISOString();
 
@@ -595,6 +788,7 @@ export default function PortalPsychotestModule({
       subtestDeadlineMsRef.current = startMs + firstDurationSec * 1000;
       subtestIdxRef.current = 0;
 
+      setJustCompletedRecord(null);
       setAnswers({});
       answersRef.current = {};
       timeSpentRef.current = {};
@@ -619,7 +813,7 @@ export default function PortalPsychotestModule({
             : null,
           position_title: resolvedPositionTitle,
           job_family: battery.jobFamily,
-          vacancy_code: selectedCodeForTest || null,
+          vacancy_code: normalizedCode || null,
           status: 'IN_PROGRESS',
           started_at: nowIso,
         })
@@ -637,7 +831,7 @@ export default function PortalPsychotestModule({
     }
   };
 
-  // Countdown Timer per Subtes (berbasis deadline timestamp & dependensi primitif agar tidak ter-reset)
+  // Countdown Timer per Subtes
   useEffect(() => {
     if (examPhase !== 'RUNNING' || submitting) return;
 
@@ -674,7 +868,7 @@ export default function PortalPsychotestModule({
     return () => window.clearInterval(intervalId);
   }, [examPhase, submitting, subtestIdx]);
 
-  // Proteksi Anti-Kecurangan (Deteksi Keluar Tab / Pindah Aplikasi / Tutup Halaman)
+  // Proteksi Anti-Kecurangan (Deteksi Keluar Tab / Pindah Aplikasi / Tutup Halaman — Batas 3x)
   useEffect(() => {
     if (examPhase !== 'RUNNING') return;
 
@@ -782,176 +976,6 @@ export default function PortalPsychotestModule({
   }
 
   // ============================================================================
-  // TAMPILAN HASIL AKHIR, PEMBATASAN 3 BULAN, & DOWNLOAD PSIKOGRAM PDF
-  // ============================================================================
-  if (examPhase === 'FINISHED' && existingAssessment) {
-    const isDisq =
-      String(existingAssessment.status || '').toUpperCase() === 'DISQUALIFIED' ||
-      Number(existingAssessment.tab_leave_count || 0) >= 3;
-    const rec = String(
-      existingAssessment.recommendation ||
-        (isDisq ? 'TIDAK DIREKOMENDASIKAN' : 'DIPERTIMBANGKAN')
-    ).toUpperCase();
-
-    const canRetakeAfterThreeMonths =
-      cooldownInfo && !cooldownInfo.isLocked && rec !== 'DIREKOMENDASIKAN';
-
-    return (
-      <div className="space-y-5">
-        <div className="rounded-3xl border border-[#B87A68]/25 bg-white/95 p-6 shadow-md sm:p-8">
-          <div className="flex flex-col justify-between gap-4 border-b border-stone-200 pb-5 md:flex-row md:items-center">
-            <div className="flex items-start gap-3.5">
-              <div
-                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
-                  isDisq
-                    ? 'bg-red-100 text-red-700'
-                    : rec === 'DIREKOMENDASIKAN'
-                    ? 'bg-emerald-100 text-emerald-700'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                {isDisq ? (
-                  <ShieldAlert className="h-6 w-6" />
-                ) : (
-                  <FileCheck2 className="h-6 w-6" />
-                )}
-              </div>
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#7A5140]">
-                  Status Psikotes Online PT. Bani Ismail Indonesia
-                </div>
-                <h2 className="text-lg font-extrabold text-[#3B261D] sm:text-xl">
-                  {isDisq
-                    ? 'Sesi Psikotes Dihentikan (Pelanggaran Integritas)'
-                    : 'Psikotes Online Telah Selesai & Terverifikasi'}
-                </h2>
-                <p className="mt-0.5 text-xs text-stone-600">
-                  Posisi:{' '}
-                  <strong>
-                    {existingAssessment.position_title || resolvedPositionTitle}
-                  </strong>{' '}
-                  • Rumpun:{' '}
-                  <strong>
-                    {existingAssessment.job_family || activeJobFamily}
-                  </strong>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowPsikogramModal(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#3B261D] px-5 py-3 text-xs font-extrabold text-[#E2A97E] shadow transition hover:bg-[#523629]"
-              >
-                <Download className="h-4 w-4" />
-                <span>Lihat &amp; Download Laporan Psikogram (PDF)</span>
-              </button>
-
-              {canRetakeAfterThreeMonths && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAgreedIntegrity(false);
-                    setCameraError(null);
-                    setExamPhase('IDLE');
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#B87A68] bg-[#FDF8F3] px-4 py-3 text-xs font-extrabold text-[#3B261D] hover:bg-[#FAF0E6]"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Ikuti Tes Ulang (Masa 3 Bulan Terpenuhi)</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {isDisq && (
-            <div className="mt-5 rounded-2xl border border-red-300 bg-red-50 p-4 text-xs font-semibold text-red-900">
-              <strong>Pemberitahuan Pelanggaran Integritas:</strong>{' '}
-              {existingAssessment.disqualified_reason ||
-                'Anda meninggalkan halaman ujian melampaui batas toleransi sehingga dinyatakan GUGUR.'}
-            </div>
-          )}
-
-          {/* Informasi Batasan 1x Tes dalam 3 Bulan */}
-          {cooldownInfo?.isLocked && (
-            <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50/85 p-4 text-xs text-amber-950">
-              <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-              <div>
-                <div className="font-extrabold text-amber-900">
-                  Ketentuan Frekuensi Tes: Maksimal 1 Kali dalam 3 Bulan
-                </div>
-                <p className="mt-1 leading-relaxed">
-                  Anda telah melaksanakan Psikotes Online pada{' '}
-                  <strong>{formatIndoDateFull(cooldownInfo.lastTestDate)}</strong>.
-                  Sesuai kebijakan asesmen PT. Bani Ismail Indonesia, akun ini baru dapat mengikuti sesi Psikotes Online berikutnya setelah 3 bulan, yaitu mulai tanggal{' '}
-                  <strong>
-                    {formatIndoDateFull(cooldownInfo.nextEligibleDate)}
-                  </strong>{' '}
-                  ({cooldownInfo.remainingDays} hari lagi).
-                </p>
-              </div>
-            </div>
-          )}
-
-          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-2xl border border-stone-200 bg-[#FDF8F3] p-4">
-              <div className="text-[11px] font-bold text-[#7A5140]">
-                Skor Komposit
-              </div>
-              <div className="mt-1 text-2xl font-black text-[#3B261D]">
-                {Number(existingAssessment.total_score || 0).toFixed(2)}{' '}
-                <span className="text-xs font-semibold text-stone-500">
-                  / 100
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-stone-200 bg-[#FDF8F3] p-4">
-              <div className="text-[11px] font-bold text-[#7A5140]">
-                Predikat Rekomendasi
-              </div>
-              <div className="mt-1.5">
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-extrabold ${
-                    rec === 'DIREKOMENDASIKAN'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : rec === 'DIPERTIMBANGKAN'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-red-100 text-red-800'
-                  }`}
-                >
-                  {rec}
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-stone-200 bg-[#FDF8F3] p-4">
-              <div className="text-[11px] font-bold text-[#7A5140]">
-                Status Integritas Sesi
-              </div>
-              <div className="mt-1 text-xs font-extrabold text-stone-800">
-                {isDisq
-                  ? `Pelanggaran (${existingAssessment.tab_leave_count}x Keluar Tab — Gugur)`
-                  : `Tervalidasi (${Number(
-                      existingAssessment.tab_leave_count || 0
-                    )}x Peringatan)`}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {showPsikogramModal && (
-          <PsychogramReportModal
-            record={existingAssessment}
-            onClose={() => setShowPsikogramModal(false)}
-          />
-        )}
-      </div>
-    );
-  }
-
-  // ============================================================================
   // TAMPILAN UJIAN AKTIF (KAMERA DEPAN AKTIF + TIMER SUBTES + ANTI-CURANG)
   // ============================================================================
   if (examPhase === 'RUNNING') {
@@ -974,6 +998,12 @@ export default function PortalPsychotestModule({
                 </span>
                 <span>•</span>
                 <span>{currentSub?.code}</span>
+                {selectedCodeForTest && (
+                  <>
+                    <span>•</span>
+                    <span>{selectedCodeForTest}</span>
+                  </>
+                )}
               </div>
               <h3 className="text-sm font-extrabold sm:text-base">
                 {currentSub?.title}
@@ -1188,7 +1218,7 @@ export default function PortalPsychotestModule({
           </div>
         )}
 
-        {/* Live Preview Kamera Depan (Ukuran Proporsional sesuai Resolusi Perangkat) */}
+        {/* Live Preview Kamera Depan */}
         <div className="fixed right-3 bottom-3 z-40 w-36 overflow-hidden rounded-2xl border-2 border-[#B87A68] bg-stone-950 shadow-2xl sm:right-5 sm:bottom-5 sm:w-48 md:w-56">
           <div className="flex items-center justify-between bg-[#3B261D] px-2.5 py-1 text-[10px] font-extrabold text-white">
             <span className="inline-flex items-center gap-1.5">
@@ -1223,7 +1253,7 @@ export default function PortalPsychotestModule({
           </div>
         </div>
 
-        {/* Modal Peringatan Keras Pelanggaran Integritas (Pelanggaran 1/2) */}
+        {/* Modal Peringatan Keras Pelanggaran Integritas (Batas 3x) */}
         {integrityWarningModal && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center bg-red-950/80 p-4 backdrop-blur-xs">
             <div className="w-full max-w-lg rounded-3xl border-2 border-red-500 bg-white p-6 text-center shadow-2xl sm:p-7">
@@ -1254,7 +1284,9 @@ export default function PortalPsychotestModule({
   }
 
   // ============================================================================
-  // TAMPILAN PENGANTAR & PAKTA INTEGRITAS SEBELUM MULAI TES
+  // TAMPILAN UTAMA PORTAL PSIKOTES:
+  // 1) TABEL STATUS HASIL TES PER LOWONGAN (jika sudah memiliki lamaran / riwayat tes)
+  // 2) FORMULIR BATERAI SOAL, TATA TERTIB & PAKTA INTEGRITAS, & TOMBOL MULAI TES
   // ============================================================================
   const totalMinutes = Math.round(
     battery.subtests.reduce((acc, s) => acc + s.durationSec, 0) / 60
@@ -1263,11 +1295,287 @@ export default function PortalPsychotestModule({
     (acc, s) => acc + s.questions.length,
     0
   );
-  const isCooldownLocked = Boolean(cooldownInfo?.isLocked);
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-3xl border border-[#B87A68]/25 bg-white/95 p-6 shadow-md sm:p-7">
+    <div className="space-y-6">
+      {/* Notifikasi Sesaat Setelah Menyelesaikan Satu Sesi Tes */}
+      {justCompletedRecord && (
+        <div className="flex flex-col justify-between gap-4 rounded-3xl border-2 border-emerald-300 bg-emerald-50/95 p-5 shadow-sm sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-700" />
+            <div>
+              <div className="text-xs font-extrabold text-emerald-950 sm:text-sm">
+                Hasil Psikotes untuk{' '}
+                {justCompletedRecord.vacancy_code ||
+                  justCompletedRecord.position_title}{' '}
+                Berhasil Disimpan!
+              </div>
+              <p className="mt-0.5 text-xs text-emerald-900">
+                Skor Komposit:{' '}
+                <strong>
+                  {Number(justCompletedRecord.total_score || 0).toFixed(2)} / 100
+                </strong>{' '}
+                • Predikat:{' '}
+                <strong>{justCompletedRecord.recommendation}</strong>.
+                {remainingUntestedRows.length > 0 &&
+                  ` Anda masih memiliki ${remainingUntestedRows.length} lowongan lain yang belum dites dan siap dikerjakan di bagian bawah.`}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSelectedReportModal(justCompletedRecord)}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-extrabold text-white shadow hover:bg-emerald-600"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Download Psikogram PDF</span>
+          </button>
+        </div>
+      )}
+
+      {/* BAGIAN ATAS: TABEL STATUS HASIL TES ONLINE PER LOWONGAN */}
+      {vacancySummaryRows.length > 0 && (
+        <div className="rounded-3xl border border-[#B87A68]/25 bg-white/95 p-5 shadow-md sm:p-7">
+          <div className="flex flex-col justify-between gap-3 border-b border-stone-200 pb-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#EDF3EC] text-[#4E6B4B]">
+                <FileCheck2 className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#7A5140]">
+                  Status Psikotes Online PT. Bani Ismail Indonesia
+                </div>
+                <h2 className="text-base font-extrabold text-[#3B261D] sm:text-lg">
+                  Ringkasan Hasil Psikotes Per Lowongan Dilamar
+                </h2>
+                <p className="text-xs text-stone-600">
+                  Progres asesmen Anda:{' '}
+                  <strong className="text-[#3B261D]">
+                    {completedVacancyCount} / {vacancySummaryRows.length}{' '}
+                    Lowongan Selesai Dites
+                  </strong>
+                  {remainingUntestedRows.length > 0 &&
+                    ` • Tersisa ${remainingUntestedRows.length} lowongan siap diikuti`}
+                </p>
+              </div>
+            </div>
+
+            {globalIntegrityDisqInfo && (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-800">
+                <ShieldAlert className="h-4 w-4 text-red-600" />
+                <span>Akun Terkunci (Pelanggaran Integritas)</span>
+              </span>
+            )}
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-2xl border border-stone-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#3B261D] text-[#FDF8F3]">
+                <tr>
+                  <th className="px-4 py-3">Lowongan &amp; Posisi Dilamar</th>
+                  <th className="px-4 py-3">Baterai Tes</th>
+                  <th className="px-4 py-3">Status Tes Online</th>
+                  <th className="px-4 py-3 text-center">Skor &amp; Predikat</th>
+                  <th className="px-4 py-3">Jadwal Ulang (3 Bln)</th>
+                  <th className="px-4 py-3 text-right">Laporan &amp; Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-200 bg-white">
+                {vacancySummaryRows.map((row) => {
+                  const asm = row.assessment;
+                  const isDisq =
+                    asm &&
+                    (String(asm.status || '').toUpperCase() === 'DISQUALIFIED' ||
+                      Number(asm.tab_leave_count || 0) >= 3);
+                  const rec = asm
+                    ? String(
+                        asm.recommendation ||
+                          (isDisq ? 'TIDAK DIREKOMENDASIKAN' : 'DIPERTIMBANGKAN')
+                      ).toUpperCase()
+                    : null;
+                  const isCurrentlySelected =
+                    row.vacancyCode ===
+                    String(selectedCodeForTest || '').trim().toUpperCase();
+
+                  return (
+                    <tr
+                      key={row.vacancyCode}
+                      className={
+                        isCurrentlySelected
+                          ? 'bg-[#FDF8F3]/90'
+                          : 'hover:bg-stone-50/70'
+                      }
+                    >
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-md border border-[#B87A68]/35 bg-[#FAF0E6] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#3B261D]">
+                            {row.vacancyCode}
+                          </span>
+                          {isCurrentlySelected && (
+                            <span className="rounded bg-[#3B261D] px-1.5 py-0.5 text-[10px] font-bold text-[#E2A97E]">
+                              Dipilih
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 font-extrabold text-stone-900">
+                          {row.positionTitle}
+                        </div>
+                        <div className="text-[11px] text-stone-500">
+                          {row.location}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <span className="rounded-lg bg-stone-100 px-2.5 py-1 font-mono text-[11px] font-bold text-stone-700">
+                          {asm?.job_family || row.jobFamily}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        {asm ? (
+                          isDisq ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-extrabold text-red-800">
+                              <ShieldAlert className="h-3.5 w-3.5" />
+                              <span>Gugur Integritas ({asm.tab_leave_count}x)</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>Selesai &amp; Terverifikasi</span>
+                            </span>
+                          )
+                        ) : row.isGlobalDisqLocked ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700">
+                            <Lock className="h-3 w-3" />
+                            <span>Terkunci Sanksi Integritas</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-900">
+                            <Clock className="h-3.5 w-3.5 text-amber-600" />
+                            <span>Belum Dikerjakan (Siap Tes)</span>
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3.5 text-center">
+                        {asm ? (
+                          <div className="space-y-1">
+                            <div className="font-mono text-sm font-black text-[#3B261D]">
+                              {Number(asm.total_score || 0).toFixed(2)}{' '}
+                              <span className="text-[10px] font-semibold text-stone-400">
+                                / 100
+                              </span>
+                            </div>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
+                                rec === 'DIREKOMENDASIKAN'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : rec === 'DIPERTIMBANGKAN'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-red-100 text-red-800'
+                              }`}
+                            >
+                              {rec === 'DIREKOMENDASIKAN' ? (
+                                <CheckCircle2 className="h-3 w-3" />
+                              ) : rec === 'DIPERTIMBANGKAN' ? (
+                                <AlertTriangle className="h-3 w-3" />
+                              ) : (
+                                <XCircle className="h-3 w-3" />
+                              )}
+                              <span>{rec}</span>
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs font-semibold text-stone-400">
+                            —
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3.5 text-[11px] text-stone-600">
+                        {row.cooldown?.isLocked ? (
+                          <div>
+                            <div className="font-bold text-stone-800">
+                              Mulai{' '}
+                              {formatIndoDateFull(
+                                row.cooldown.nextEligibleDate
+                              )}
+                            </div>
+                            <div className="text-[10px] text-amber-700">
+                              Sisa {row.cooldown.remainingDays} hari lagi
+                            </div>
+                          </div>
+                        ) : row.isGlobalDisqLocked &&
+                          globalIntegrityDisqInfo ? (
+                          <div>
+                            <div className="font-bold text-red-800">
+                              Mulai{' '}
+                              {formatIndoDateFull(
+                                globalIntegrityDisqInfo.cooldown
+                                  .nextEligibleDate
+                              )}
+                            </div>
+                            <div className="text-[10px] text-red-600">
+                              Sisa{' '}
+                              {globalIntegrityDisqInfo.cooldown.remainingDays}{' '}
+                              hari lagi
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="font-bold text-emerald-700">
+                            Tersedia Sekarang
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3.5 text-right">
+                        {asm ? (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedReportModal(asm)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B261D] px-3.5 py-2 text-[11px] font-extrabold text-[#E2A97E] shadow-2xs hover:bg-[#523629]"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Psikogram PDF</span>
+                          </button>
+                        ) : !row.isGlobalDisqLocked ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCodeForTest(row.vacancyCode);
+                              setManualJobFamily('');
+                              setCameraError(null);
+                              examConfigSectionRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'start',
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B261D] bg-[#FAF0E6] px-3.5 py-2 text-[11px] font-extrabold text-[#3B261D] hover:bg-[#3B261D] hover:text-[#E2A97E]"
+                          >
+                            <ArrowDownCircle className="h-3.5 w-3.5" />
+                            <span>Kerjakan Tes Ini</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] font-bold text-stone-400">
+                            Terkunci
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* BAGIAN TENGAH: ASESMEN PSIKOLOGIS ADAPTIF JABATAN & PAKTA INTEGRITAS (TETAP TAMPIL UTUH) */}
+      <div
+        ref={examConfigSectionRef}
+        className="rounded-3xl border border-[#B87A68]/25 bg-white/95 p-6 shadow-md sm:p-7"
+      >
         <div className="flex flex-col justify-between gap-4 border-b border-stone-200 pb-5 md:flex-row md:items-center">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF3EC] px-3 py-1 text-[11px] font-extrabold text-[#3B261D]">
@@ -1280,8 +1588,8 @@ export default function PortalPsychotestModule({
             <p className="mt-1 text-xs text-stone-600">{battery.focusSummary}</p>
           </div>
 
-          <div className="flex flex-col gap-2 sm:min-w-[260px]">
-            {appliedVacancies.length > 0 ? (
+          <div className="flex flex-col gap-2 sm:min-w-[290px]">
+            {vacancySummaryRows.length > 0 ? (
               <div>
                 <label className="block text-[11px] font-bold text-[#7A5140]">
                   Lowongan / Posisi Acuan Psikotes:
@@ -1291,14 +1599,21 @@ export default function PortalPsychotestModule({
                   onChange={(e) => {
                     setSelectedCodeForTest(e.target.value);
                     setManualJobFamily('');
+                    setAgreedIntegrity(false);
+                    setCameraError(null);
                   }}
                   className="mt-1 w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3 py-2 text-xs font-bold text-[#3B261D]"
                 >
-                  {appliedVacancies.map((code) => {
-                    const v = vacancies.find((item) => item.code === code);
+                  {vacancySummaryRows.map((row) => {
+                    const statusSuffix = row.cooldown?.isLocked
+                      ? ' [Sudah Selesai — Terkunci 3 Bulan]'
+                      : row.isGlobalDisqLocked
+                      ? ' [Terkunci Pelanggaran Integritas]'
+                      : ' [Belum Dikerjakan — Siap Tes]';
                     return (
-                      <option key={code} value={code}>
-                        {code} — {v?.title || 'Posisi Dilamar'}
+                      <option key={row.vacancyCode} value={row.vacancyCode}>
+                        {row.vacancyCode} — {row.positionTitle}
+                        {statusSuffix}
                       </option>
                     );
                   })}
@@ -1335,22 +1650,56 @@ export default function PortalPsychotestModule({
           </div>
         </div>
 
-        {/* Banner Jika Masih Dalam Masa Tunggu 3 Bulan */}
-        {isCooldownLocked && cooldownInfo && (
+        {/* Banner Panduan Jika Salah Satu Tes Sudah Selesai & Masih Ada Lowongan Lain */}
+        {completedVacancyCount > 0 &&
+          remainingUntestedRows.length > 0 &&
+          !activeSelectionLock.isLocked && (
+            <div className="mt-5 flex items-start gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/85 p-4 text-xs text-emerald-950">
+              <Info className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+              <div>
+                <div className="font-extrabold text-emerald-900">
+                  Lanjutkan Psikotes Online untuk Lowongan Berikutnya
+                </div>
+                <p className="mt-1 leading-relaxed">
+                  Anda telah menyelesaikan Psikotes untuk{' '}
+                  <strong>{completedVacancyCount} lowongan</strong>. Sistem telah otomatis memilihkan lowongan berikutnya yang belum dikerjakan (
+                  <strong>
+                    {selectedCodeForTest} — {resolvedPositionTitle}
+                  </strong>
+                  ). Silakan baca susunan subtes, centang Pakta Integritas, lalu klik tombol di bawah untuk memulai.
+                </p>
+              </div>
+            </div>
+          )}
+
+        {/* Banner Jika Lowongan yang Dipilih Sedang Dalam Masa Tunggu 3 Bulan / Terkunci */}
+        {activeSelectionLock.isLocked && activeSelectionLock.cooldown && (
           <div className="mt-5 flex items-start gap-3 rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 text-xs text-amber-950">
-            <Lock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
             <div>
               <div className="text-sm font-extrabold text-amber-900">
-                Akses Psikotes Online Sedang Dikunci (Batas 1 Kali dalam 3 Bulan)
+                {activeSelectionLock.reason === 'DISQUALIFIED'
+                  ? 'Akses Psikotes Online Dikunci (Pelanggaran Integritas — Masa Tunggu 3 Bulan)'
+                  : `Psikotes untuk ${selectedCodeForTest} Sudah Selesai (Batas 1 Kali dalam 3 Bulan)`}
               </div>
               <p className="mt-1 leading-relaxed">
-                Anda tercatat telah menjalani Psikotes Online pada tanggal{' '}
-                <strong>{formatIndoDateFull(cooldownInfo.lastTestDate)}</strong>.
-                Setiap kandidat hanya dapat mengikuti tes online 1 kali dalam waktu 3 bulan. Anda dapat mengikuti tes kembali mulai tanggal{' '}
+                {activeSelectionLock.reason === 'DISQUALIFIED'
+                  ? `Akun Anda tercatat menghentikan sesi karena pelanggaran integritas pada ${formatIndoDateFull(
+                      activeSelectionLock.cooldown.lastTestDate
+                    )}. Anda baru dapat mengikuti tes online kembali mulai tanggal `
+                  : `Anda telah menyelesaikan Psikotes Online untuk posisi ${selectedCodeForTest} (${resolvedPositionTitle}) pada ${formatIndoDateFull(
+                      activeSelectionLock.cooldown.lastTestDate
+                    )}. Setiap posisi hanya dapat dites 1 kali dalam waktu 3 bulan dan baru dapat diulang mulai tanggal `}
                 <strong>
-                  {formatIndoDateFull(cooldownInfo.nextEligibleDate)}
+                  {formatIndoDateFull(
+                    activeSelectionLock.cooldown.nextEligibleDate
+                  )}
                 </strong>{' '}
-                (sisa waktu tunggu <strong>{cooldownInfo.remainingDays} hari</strong>).
+                (sisa waktu tunggu{' '}
+                <strong>{activeSelectionLock.cooldown.remainingDays} hari</strong>
+                ).
+                {remainingUntestedRows.length > 0 &&
+                  ` Untuk mengerjakan tes pada lowongan lain yang belum dites, silakan pilih opsi berlabel [Belum Dikerjakan — Siap Tes] pada dropdown di atas.`}
               </p>
             </div>
           </div>
@@ -1408,7 +1757,7 @@ export default function PortalPsychotestModule({
               <strong>Kesiapan Daya Perangkat:</strong> Persiapkan baterai perangkat yang cukup, atau pertimbangkan sambil <em>charge</em> perangkat, agar tidak mengganggu berlangsungnya tes online ini.
             </li>
             <li>
-              <strong>Kesempatan 1 Kali dalam 3 Bulan (Berlaku untuk Seluruh Lamaran):</strong> Anda hanya dapat menjalankan <strong>1 kali tes online dalam waktu 3 bulan</strong> yang berlaku menyeluruh untuk semua posisi/lowongan yang Anda lamar pada akun ini (termasuk apabila sesi dihentikan karena pelanggaran integritas). Oleh karena demikian, kerjakan tes online ini dengan sungguh-sungguh pada kesempatan pertama.
+              <strong>Kesempatan 1 Kali dalam 3 Bulan per Posisi:</strong> Anda hanya dapat menjalankan <strong>1 kali tes online dalam waktu 3 bulan</strong> untuk setiap posisi lowongan yang dilamar (dan apabila sesi dihentikan karena pelanggaran integritas, seluruh akses tes pada akun otomatis terkunci selama 3 bulan). Kerjakan setiap tes dengan sungguh-sungguh pada kesempatan pertama.
             </li>
             <li>
               <strong>Timer Otomatis:</strong> Setiap subtes memiliki batas waktu mundur. Jika waktu subtes habis, sistem otomatis berpindah ke subtes berikutnya dan mengirim jawaban akhir secara otomatis pada subtes terakhir.
@@ -1433,13 +1782,13 @@ export default function PortalPsychotestModule({
           <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 rounded-xl border border-red-200 bg-white p-3 font-bold text-stone-800">
             <input
               type="checkbox"
-              disabled={isCooldownLocked}
+              disabled={activeSelectionLock.isLocked}
               checked={agreedIntegrity}
               onChange={(e) => setAgreedIntegrity(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-stone-300 text-[#3B261D]"
             />
             <span className="text-xs">
-              Saya menyatakan perangkat saya memiliki kamera depan yang berfungsi, baterai mencukupi, akan mengerjakan Psikotes ini secara jujur &amp; mandiri, memahami batas 1 kali tes dalam 3 bulan untuk seluruh lowongan pada akun ini, serta bersedia menerima sanksi gugur otomatis apabila meninggalkan halaman ujian.
+              Saya menyatakan perangkat saya memiliki kamera depan yang berfungsi, baterai mencukupi, akan mengerjakan Psikotes ini secara jujur &amp; mandiri, memahami batas 1 kali tes dalam 3 bulan untuk posisi yang dilamar, serta bersedia menerima sanksi gugur otomatis apabila meninggalkan halaman ujian.
             </span>
           </label>
         </div>
@@ -1454,11 +1803,13 @@ export default function PortalPsychotestModule({
         <div className="mt-5 flex justify-end">
           <button
             type="button"
-            disabled={!agreedIntegrity || isCooldownLocked || startingExam}
+            disabled={
+              !agreedIntegrity || activeSelectionLock.isLocked || startingExam
+            }
             onClick={handleStartExam}
             className="inline-flex items-center gap-2 rounded-2xl bg-[#3B261D] px-6 py-3.5 text-xs font-extrabold text-[#E2A97E] shadow-md transition hover:bg-[#523629] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {isCooldownLocked ? (
+            {activeSelectionLock.isLocked ? (
               <>
                 <Lock className="h-4 w-4" />
                 <span>Terkunci (1x Tes per 3 Bulan)</span>
@@ -1469,13 +1820,22 @@ export default function PortalPsychotestModule({
                 <span>
                   {startingExam
                     ? 'Mengaktifkan Kamera & Memulai Tes...'
-                    : 'Aktifkan Kamera & Mulai Psikotes Online'}
+                    : `Aktifkan Kamera & Mulai Psikotes Online${
+                        selectedCodeForTest ? ` (${selectedCodeForTest})` : ''
+                      }`}
                 </span>
               </>
             )}
           </button>
         </div>
       </div>
+
+      {selectedReportModal && (
+        <PsychogramReportModal
+          record={selectedReportModal}
+          onClose={() => setSelectedReportModal(null)}
+        />
+      )}
     </div>
   );
 }
