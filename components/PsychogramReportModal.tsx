@@ -315,7 +315,7 @@ export default function PsychogramReportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-5">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-5">
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[#B87A68]/30 bg-white shadow-2xl">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#B87A68]/20 bg-[#3B261D] px-5 py-4 text-white">

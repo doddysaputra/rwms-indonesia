@@ -702,15 +702,15 @@ export default function PortalPsychotestModule({
       };
       integrityLogsRef.current = [...integrityLogsRef.current, newLog];
 
-      if (nextCount >= 2) {
+      if (nextCount >= 3) {
         finalizeRef.current(
-          'Gugur Otomatis: Peserta meninggalkan halaman psikotes sebanyak 2 kali (Pelanggaran Pakta Integritas).'
+          'Gugur Otomatis: Peserta meninggalkan halaman psikotes sebanyak 3 kali (Pelanggaran Pakta Integritas).'
         );
       } else {
+        const remainingTolerance = 3 - nextCount;
         setIntegrityWarningModal({
           count: nextCount,
-          message:
-            'PERINGATAN KERAS (1/2): Anda terdeteksi meninggalkan halaman ujian / berpindah tab atau aplikasi. Jika Anda meninggalkan halaman tes 1 kali lagi, sesi Psikotes Anda akan OTOMATIS DIHENTIKAN dan dinyatakan GUGUR (Pelanggaran Integritas).',
+          message: `PERINGATAN KERAS (${nextCount}/3): Anda terdeteksi meninggalkan halaman ujian / berpindah tab atau aplikasi. Sisa toleransi pelanggaran Anda: ${remainingTolerance} kali. Jika mencapai 3 kali pelanggaran, sesi Psikotes Anda akan OTOMATIS DIHENTIKAN dan dinyatakan GUGUR (Pelanggaran Integritas).`,
         });
       }
     };
@@ -787,7 +787,7 @@ export default function PortalPsychotestModule({
   if (examPhase === 'FINISHED' && existingAssessment) {
     const isDisq =
       String(existingAssessment.status || '').toUpperCase() === 'DISQUALIFIED' ||
-      Number(existingAssessment.tab_leave_count || 0) >= 2;
+      Number(existingAssessment.tab_leave_count || 0) >= 3;
     const rec = String(
       existingAssessment.recommendation ||
         (isDisq ? 'TIDAK DIREKOMENDASIKAN' : 'DIPERTIMBANGKAN')
@@ -1010,7 +1010,7 @@ export default function PortalPsychotestModule({
                   Integritas:{' '}
                   {tabLeaveCount === 0
                     ? 'Aman'
-                    : `Peringatan ${tabLeaveCount}/2`}
+                    : `Peringatan ${tabLeaveCount}/3`}
                 </span>
               </div>
 
@@ -1225,7 +1225,7 @@ export default function PortalPsychotestModule({
 
         {/* Modal Peringatan Keras Pelanggaran Integritas (Pelanggaran 1/2) */}
         {integrityWarningModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-red-950/80 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-red-950/80 p-4 backdrop-blur-xs">
             <div className="w-full max-w-lg rounded-3xl border-2 border-red-500 bg-white p-6 text-center shadow-2xl sm:p-7">
               <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-600">
                 <ShieldAlert className="h-9 w-9" />
@@ -1237,7 +1237,7 @@ export default function PortalPsychotestModule({
                 {integrityWarningModal.message}
               </p>
               <div className="mt-4 rounded-xl bg-red-50 px-3.5 py-2 text-[11px] font-bold text-red-800">
-                Toleransi tersisa: 0 kali. Meninggalkan halaman 1 kali lagi akan langsung menggugurkan tes Anda.
+                Toleransi tersisa: {Math.max(0, 3 - integrityWarningModal.count)} kali. Pada pelanggaran ke-3, tes Anda akan langsung dihentikan dan dinyatakan GUGUR.
               </div>
               <button
                 type="button"
@@ -1414,7 +1414,7 @@ export default function PortalPsychotestModule({
               <strong>Timer Otomatis:</strong> Setiap subtes memiliki batas waktu mundur. Jika waktu subtes habis, sistem otomatis berpindah ke subtes berikutnya dan mengirim jawaban akhir secara otomatis pada subtes terakhir.
             </li>
             <li>
-              <strong>Dilarang Meninggalkan Halaman Tes:</strong> Selama tes berlangsung, Anda dilarang membuka tab lain, meminimalkan peramban, atau berpindah aplikasi. Meninggalkan halaman ujian akan memicu <strong>Peringatan Keras</strong>, dan pada pelanggaran ke-2 sesi ujian Anda <strong>otomatis dihentikan serta dinyatakan GUGUR (pelanggaran integritas)</strong>.
+              <strong>Dilarang Meninggalkan Halaman Tes:</strong> Selama tes berlangsung, Anda dilarang membuka tab lain, meminimalkan peramban, atau berpindah aplikasi. Meninggalkan halaman ujian akan memicu <strong>Peringatan Keras</strong>, dan pada pelanggaran ke-3 sesi ujian Anda <strong>otomatis dihentikan serta dinyatakan GUGUR (pelanggaran integritas)</strong>.
             </li>
           </ol>
 
