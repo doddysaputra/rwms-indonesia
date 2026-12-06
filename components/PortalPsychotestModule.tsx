@@ -103,7 +103,6 @@ export default function PortalPsychotestModule({
   onGoToProfileForm,
   onAssessmentCompleted,
 }: PortalPsychotestModuleProps) {
-  // Memoize Supabase client agar referensi stabil dan tidak memicu infinite useEffect loop
   const supabase = useMemo(() => createClient(), []);
 
   const candidateId = candidate?.id ? String(candidate.id) : '';
@@ -143,16 +142,15 @@ export default function PortalPsychotestModule({
   const [examPhase, setExamPhase] = useState<'IDLE' | 'RUNNING' | 'FINISHED'>(
     'IDLE'
   );
+  const examPhaseRef = useRef<'IDLE' | 'RUNNING' | 'FINISHED'>('IDLE');
   const [activeAssessmentId, setActiveAssessmentId] = useState<string | null>(
     null
   );
   const [subtestIdx, setSubtestIdx] = useState<number>(0);
+  const subtestIdxRef = useRef<number>(0);
   const [questionIdx, setQuestionIdx] = useState<number>(0);
   const [remainingSec, setRemainingSec] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [subtestTimeSpent, setSubtestTimeSpent] = useState<
-    Record<string, number>
-  >({});
   const [subtestTransitionBanner, setSubtestTransitionBanner] = useState<
     string | null
   >(null);
@@ -160,18 +158,28 @@ export default function PortalPsychotestModule({
 
   // State Anti-Kecurangan / Pelanggaran Integritas
   const [tabLeaveCount, setTabLeaveCount] = useState<number>(0);
-  const [integrityLogs, setIntegrityLogs] = useState<IntegrityLogEntry[]>([]);
   const [integrityWarningModal, setIntegrityWarningModal] = useState<{
     count: number;
     message: string;
   } | null>(null);
 
+  // Refs stabil untuk mencegah timer useEffect ter-reset saat re-render
+  const subtestStartTimeMsRef = useRef<number>(0);
+  const subtestDeadlineMsRef = useRef<number>(0);
   const lastBlurTimestampRef = useRef<number>(0);
   const isSubmittingRef = useRef<boolean>(false);
   const answersRef = useRef<Record<string, number>>({});
   const timeSpentRef = useRef<Record<string, number>>({});
   const tabLeaveRef = useRef<number>(0);
   const integrityLogsRef = useRef<IntegrityLogEntry[]>([]);
+
+  useEffect(() => {
+    examPhaseRef.current = examPhase;
+  }, [examPhase]);
+
+  useEffect(() => {
+    subtestIdxRef.current = subtestIdx;
+  }, [subtestIdx]);
 
   const stopCameraStream = useCallback(() => {
     if (cameraStreamRef.current) {
@@ -214,10 +222,6 @@ export default function PortalPsychotestModule({
   }, [answers]);
 
   useEffect(() => {
-    timeSpentRef.current = subtestTimeSpent;
-  }, [subtestTimeSpent]);
-
-  useEffect(() => {
     if (!selectedCodeForTest && firstAppliedCode) {
       setSelectedCodeForTest(firstAppliedCode);
     }
@@ -243,9 +247,15 @@ export default function PortalPsychotestModule({
     () => getPsychotestBattery(activeJobFamily),
     [activeJobFamily]
   );
+  const batteryRef = useRef(battery);
+  useEffect(() => {
+    batteryRef.current = battery;
+  }, [battery]);
 
   // Muat status psikotes kandidat & hitung pembatasan 3 bulan dari tes terakhir
   const loadExistingAssessment = useCallback(async () => {
+    if (examPhaseRef.current === 'RUNNING') return;
+
     if (!candidateId && !userEmail && !candidateNik) {
       hasLoadedOnceRef.current = true;
       setLoadingRecord(false);
@@ -272,6 +282,8 @@ export default function PortalPsychotestModule({
       }
 
       const { data, error } = await query;
+      if (examPhaseRef.current === 'RUNNING') return;
+
       const rows = (!error && Array.isArray(data) ? data : []) as PsychogramAssessmentRecord[];
       const finishedRow =
         rows.find((r) => {
@@ -305,6 +317,21 @@ export default function PortalPsychotestModule({
     loadExistingAssessment();
   }, [loadExistingAssessment]);
 
+  const recordCurrentSubtestElapsed = useCallback(() => {
+    const activeBattery = batteryRef.current;
+    const currentSub = activeBattery.subtests[subtestIdxRef.current];
+    if (!currentSub || subtestStartTimeMsRef.current <= 0) return;
+
+    const elapsedSec = Math.max(
+      1,
+      Math.round((Date.now() - subtestStartTimeMsRef.current) / 1000)
+    );
+    timeSpentRef.current = {
+      ...timeSpentRef.current,
+      [currentSub.id]: elapsedSec,
+    };
+  }, []);
+
   // Fungsi Finalisasi & Simpan Skor Otomatis ke Supabase
   const finalizeAndSubmitAssessment = useCallback(
     async (disqualifiedReason?: string | null) => {
@@ -312,12 +339,12 @@ export default function PortalPsychotestModule({
       isSubmittingRef.current = true;
       setSubmitting(true);
 
-      // Matikan kamera depan saat ujian berakhir
+      recordCurrentSubtestElapsed();
       stopCameraStream();
 
       try {
         const evalResult = evaluatePsychotestSubmission(
-          battery,
+          batteryRef.current,
           answersRef.current,
           timeSpentRef.current,
           tabLeaveRef.current,
@@ -335,7 +362,7 @@ export default function PortalPsychotestModule({
             ? String(candidate.position_id)
             : null,
           position_title: resolvedPositionTitle,
-          job_family: battery.jobFamily,
+          job_family: batteryRef.current.jobFamily,
           vacancy_code: selectedCodeForTest || null,
           status: evalResult.status,
           recommendation: evalResult.recommendation,
@@ -380,7 +407,7 @@ export default function PortalPsychotestModule({
             .update({
               psychotest_status: evalResult.recommendation,
               psychotest_score: evalResult.totalScore,
-              psychotest_job_family: battery.jobFamily,
+              psychotest_job_family: batteryRef.current.jobFamily,
               psychotest_completed_at: completedAt,
             })
             .eq('id', candidateId);
@@ -404,8 +431,8 @@ export default function PortalPsychotestModule({
       }
     },
     [
+      recordCurrentSubtestElapsed,
       stopCameraStream,
-      battery,
       candidateId,
       candidateNik,
       userEmail,
@@ -418,6 +445,51 @@ export default function PortalPsychotestModule({
       onAssessmentCompleted,
     ]
   );
+
+  const finalizeRef = useRef(finalizeAndSubmitAssessment);
+  useEffect(() => {
+    finalizeRef.current = finalizeAndSubmitAssessment;
+  }, [finalizeAndSubmitAssessment]);
+
+  // Pindah ke Subtes Berikutnya atau Submit Akhir
+  const advanceSubtestOrFinish = useCallback(
+    (isAutoTimeout = false) => {
+      recordCurrentSubtestElapsed();
+
+      const activeBattery = batteryRef.current;
+      const nextIdx = subtestIdxRef.current + 1;
+
+      if (nextIdx < activeBattery.subtests.length) {
+        const nextSub = activeBattery.subtests[nextIdx];
+        const nextDurationSec = Math.max(10, Number(nextSub.durationSec) || 240);
+        const nowMs = Date.now();
+
+        subtestStartTimeMsRef.current = nowMs;
+        subtestDeadlineMsRef.current = nowMs + nextDurationSec * 1000;
+        subtestIdxRef.current = nextIdx;
+
+        setSubtestIdx(nextIdx);
+        setQuestionIdx(0);
+        setRemainingSec(nextDurationSec);
+
+        if (isAutoTimeout) {
+          setSubtestTransitionBanner(
+            `Waktu subtes sebelumnya telah habis. Sistem otomatis melanjutkan ke ${nextSub.code}: ${nextSub.title}.`
+          );
+        } else {
+          setSubtestTransitionBanner(null);
+        }
+      } else {
+        finalizeRef.current(null);
+      }
+    },
+    [recordCurrentSubtestElapsed]
+  );
+
+  const advanceSubtestRef = useRef(advanceSubtestOrFinish);
+  useEffect(() => {
+    advanceSubtestRef.current = advanceSubtestOrFinish;
+  }, [advanceSubtestOrFinish]);
 
   // Mulai Ujian Online: Validasi Batas 3 Bulan + Otomatis Nyalakan Kamera Depan
   const handleStartExam = async () => {
@@ -515,18 +587,23 @@ export default function PortalPsychotestModule({
         return;
       }
 
-      const nowIso = new Date().toISOString();
+      const firstDurationSec = Math.max(10, Number(firstSub.durationSec) || 240);
+      const startMs = Date.now();
+      const nowIso = new Date(startMs).toISOString();
+
+      subtestStartTimeMsRef.current = startMs;
+      subtestDeadlineMsRef.current = startMs + firstDurationSec * 1000;
+      subtestIdxRef.current = 0;
+
       setAnswers({});
       answersRef.current = {};
-      setSubtestTimeSpent({});
       timeSpentRef.current = {};
       setTabLeaveCount(0);
       tabLeaveRef.current = 0;
-      setIntegrityLogs([]);
       integrityLogsRef.current = [];
       setSubtestIdx(0);
       setQuestionIdx(0);
-      setRemainingSec(firstSub.durationSec);
+      setRemainingSec(firstDurationSec);
       setSubtestTransitionBanner(null);
 
       const { data } = await supabase
@@ -553,68 +630,49 @@ export default function PortalPsychotestModule({
         setActiveAssessmentId(String(data.id));
       }
 
+      examPhaseRef.current = 'RUNNING';
       setExamPhase('RUNNING');
     } finally {
       setStartingExam(false);
     }
   };
 
-  // Pindah ke Subtes Berikutnya atau Submit Akhir
-  const advanceSubtestOrFinish = useCallback(
-    (isAutoTimeout = false) => {
-      const nextIdx = subtestIdx + 1;
-      if (nextIdx < battery.subtests.length) {
-        const nextSub = battery.subtests[nextIdx];
-        setSubtestIdx(nextIdx);
-        setQuestionIdx(0);
-        setRemainingSec(nextSub.durationSec);
-        if (isAutoTimeout) {
-          setSubtestTransitionBanner(
-            `Waktu subtes sebelumnya telah habis. Sistem otomatis melanjutkan ke ${nextSub.code}: ${nextSub.title}.`
-          );
-        } else {
-          setSubtestTransitionBanner(null);
-        }
-      } else {
-        finalizeAndSubmitAssessment(null);
-      }
-    },
-    [subtestIdx, battery.subtests, finalizeAndSubmitAssessment]
-  );
-
-  // Countdown Timer per Subtes
+  // Countdown Timer per Subtes (berbasis deadline timestamp & dependensi primitif agar tidak ter-reset)
   useEffect(() => {
     if (examPhase !== 'RUNNING' || submitting) return;
 
-    const currentSub = battery.subtests[subtestIdx];
+    const currentSub = batteryRef.current.subtests[subtestIdx];
     if (!currentSub) return;
 
-    const interval = window.setInterval(() => {
-      setSubtestTimeSpent((prev) => ({
-        ...prev,
-        [currentSub.id]: (prev[currentSub.id] || 0) + 1,
-      }));
+    if (subtestDeadlineMsRef.current <= 0) {
+      const fallbackSec = Math.max(10, Number(currentSub.durationSec) || 240);
+      const nowMs = Date.now();
+      subtestStartTimeMsRef.current = nowMs;
+      subtestDeadlineMsRef.current = nowMs + fallbackSec * 1000;
+      setRemainingSec(fallbackSec);
+    }
 
-      setRemainingSec((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          setTimeout(() => {
-            advanceSubtestOrFinish(true);
-          }, 0);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    let advancedForThisSubtest = false;
 
-    return () => window.clearInterval(interval);
-  }, [
-    examPhase,
-    submitting,
-    subtestIdx,
-    battery.subtests,
-    advanceSubtestOrFinish,
-  ]);
+    const syncCountdown = () => {
+      if (advancedForThisSubtest) return;
+      const diffMs = subtestDeadlineMsRef.current - Date.now();
+      const nextSec = Math.max(0, Math.ceil(diffMs / 1000));
+
+      setRemainingSec((prev) => (prev !== nextSec ? nextSec : prev));
+
+      if (diffMs <= 0) {
+        advancedForThisSubtest = true;
+        window.clearInterval(intervalId);
+        advanceSubtestRef.current(true);
+      }
+    };
+
+    syncCountdown();
+    const intervalId = window.setInterval(syncCountdown, 250);
+
+    return () => window.clearInterval(intervalId);
+  }, [examPhase, submitting, subtestIdx]);
 
   // Proteksi Anti-Kecurangan (Deteksi Keluar Tab / Pindah Aplikasi / Tutup Halaman)
   useEffect(() => {
@@ -633,7 +691,8 @@ export default function PortalPsychotestModule({
       setTabLeaveCount(nextCount);
 
       const currentSubTitle =
-        battery.subtests[subtestIdx]?.title || 'Subtes Psikotes';
+        batteryRef.current.subtests[subtestIdxRef.current]?.title ||
+        'Subtes Psikotes';
 
       const newLog: IntegrityLogEntry = {
         timestamp: new Date().toISOString(),
@@ -641,12 +700,10 @@ export default function PortalPsychotestModule({
         subtestTitle: currentSubTitle,
         violationNumber: nextCount,
       };
-      const updatedLogs = [...integrityLogsRef.current, newLog];
-      integrityLogsRef.current = updatedLogs;
-      setIntegrityLogs(updatedLogs);
+      integrityLogsRef.current = [...integrityLogsRef.current, newLog];
 
       if (nextCount >= 2) {
-        finalizeAndSubmitAssessment(
+        finalizeRef.current(
           'Gugur Otomatis: Peserta meninggalkan halaman psikotes sebanyak 2 kali (Pelanggaran Pakta Integritas).'
         );
       } else {
@@ -693,7 +750,7 @@ export default function PortalPsychotestModule({
       document.removeEventListener('contextmenu', handleBlockClipboard);
       document.removeEventListener('copy', handleBlockClipboard);
     };
-  }, [examPhase, subtestIdx, battery.subtests, finalizeAndSubmitAssessment]);
+  }, [examPhase]);
 
   if (loadingRecord) {
     return (
