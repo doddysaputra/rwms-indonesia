@@ -282,7 +282,7 @@ export default function PortalPsychotestModule({
       }
 
       const { data, error } = await query;
-      if (examPhaseRef.current === 'RUNNING') return;
+      if ((examPhaseRef.current as 'IDLE' | 'RUNNING' | 'FINISHED') === 'RUNNING') return;
 
       const rows = (!error && Array.isArray(data) ? data : []) as PsychogramAssessmentRecord[];
       const finishedRow =
