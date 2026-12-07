@@ -41,6 +41,8 @@ interface VacancySelectionProgress {
   appliedAt: string | null;
   stageStep: 1 | 2 | 3 | 4;
   isRejected: boolean;
+  isDeactivated?: boolean;
+  trackBadgeLabel?: string;
   badgeText: string;
   stageTitle: string;
   explanation: string;
@@ -121,23 +123,45 @@ function PortalInnerContent() {
       const activeCatalog =
         catalogList && catalogList.length > 0 ? catalogList : vacancies;
 
+      let syncedPayload: Record<string, unknown> | null = null;
+      try {
+        const syncRes = await fetch('/api/portal/sync-progress', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: emailAddr.trim() }),
+          cache: 'no-store',
+        });
+        if (syncRes.ok) {
+          const json = await syncRes.json();
+          if (json?.ok) syncedPayload = json as Record<string, unknown>;
+        }
+      } catch {
+        // Fallback ke query client
+      }
+
       const [candRes, appsRes, screeningRes, jvRes, joRes] = await Promise.all([
-        supabase
-          .from('candidates')
-          .select('*')
-          .ilike('email', emailAddr.trim())
-          .order('created_at', { ascending: false })
-          .limit(1),
-        supabase
-          .from('candidate_applications')
-          .select('*')
-          .ilike('applicant_email', emailAddr.trim())
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('applicants')
-          .select('*')
-          .ilike('email', emailAddr.trim())
-          .order('created_at', { ascending: false }),
+        syncedPayload?.candidate
+          ? Promise.resolve({ error: null, data: [syncedPayload.candidate] })
+          : supabase
+              .from('candidates')
+              .select('*')
+              .ilike('email', emailAddr.trim())
+              .order('created_at', { ascending: false })
+              .limit(1),
+        Array.isArray(syncedPayload?.applications)
+          ? Promise.resolve({ error: null, data: syncedPayload.applications })
+          : supabase
+              .from('candidate_applications')
+              .select('*')
+              .ilike('applicant_email', emailAddr.trim())
+              .order('created_at', { ascending: true }),
+        Array.isArray(syncedPayload?.screeningRows)
+          ? Promise.resolve({ error: null, data: syncedPayload.screeningRows })
+          : supabase
+              .from('applicants')
+              .select('*')
+              .ilike('email', emailAddr.trim())
+              .order('created_at', { ascending: false }),
         supabase.from('job_vacancies').select('*'),
         supabase.from('job_orders').select('*'),
       ]);
@@ -154,11 +178,24 @@ function PortalInnerContent() {
         }
       }
 
-      let candidateReservations: Record<string, unknown>[] = [];
-      let candidatePlacements: Record<string, unknown>[] = [];
+      let candidateReservations: Record<string, unknown>[] = Array.isArray(
+        syncedPayload?.reservations
+      )
+        ? (syncedPayload.reservations as Record<string, unknown>[])
+        : [];
+      let candidatePlacements: Record<string, unknown>[] = Array.isArray(
+        syncedPayload?.placements
+      )
+        ? (syncedPayload.placements as Record<string, unknown>[])
+        : [];
+      let candidatePkwts: Record<string, unknown>[] = Array.isArray(
+        syncedPayload?.pkwtContracts
+      )
+        ? (syncedPayload.pkwtContracts as Record<string, unknown>[])
+        : [];
 
-      if (candRec?.id) {
-        const [resvRes, placeRes] = await Promise.all([
+      if (candRec?.id && !syncedPayload) {
+        const [resvRes, placeRes, pkwtRes] = await Promise.all([
           supabase
             .from('job_order_reservations')
             .select('*')
@@ -167,7 +204,14 @@ function PortalInnerContent() {
           supabase
             .from('placements')
             .select(
-              'id, job_order_id, surat_tugas_number, start_date, end_date, status, client_users(name), client_sites(site_name)'
+              'id, job_order_id, reservation_id, branch_id, position_title, surat_tugas_number, start_date, end_date, status, client_users(id, user_code, user_name), client_sites(id, site_name), branches(id, name)'
+            )
+            .eq('candidate_id', String(candRec.id))
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('pkwt_contracts')
+            .select(
+              'id, placement_id, job_order_id, reservation_id, branch_id, pkwt_number, surat_tugas_number, position_title, start_date, end_date, client_users(id, user_code, user_name), client_sites(id, site_name), branches(id, name)'
             )
             .eq('candidate_id', String(candRec.id))
             .order('created_at', { ascending: false }),
@@ -178,11 +222,58 @@ function PortalInnerContent() {
         }
         if (!placeRes.error && placeRes.data) {
           candidatePlacements = placeRes.data as Record<string, unknown>[];
-          if (candidatePlacements.length > 0) {
-            setPlacementInfo(candidatePlacements[0]);
-          }
+        }
+        if (!pkwtRes.error && pkwtRes.data) {
+          candidatePkwts = pkwtRes.data as Record<string, unknown>[];
         }
       }
+
+      // Single Active PKWT & Placement (hanya 1 penempatan aktif utama)
+      const activePlacementsOnly = candidatePlacements.filter(
+        (p) => !['CANCELLED', 'TERMINATED', 'EXPIRED'].includes(String(p.status || '').toUpperCase())
+      );
+      const primaryPkwt = candidatePkwts[0] || null;
+      const primaryPlacement =
+        (primaryPkwt?.placement_id
+          ? activePlacementsOnly.find((pl) => String(pl.id) === String(primaryPkwt.placement_id))
+          : null) ||
+        activePlacementsOnly[0] ||
+        null;
+
+      if (primaryPkwt || primaryPlacement) {
+        setPlacementInfo(primaryPkwt || primaryPlacement);
+      } else {
+        setPlacementInfo(null);
+      }
+
+      const syncedPsychotests = Array.isArray(syncedPayload?.psychotests)
+        ? (syncedPayload.psychotests as Record<string, unknown>[])
+        : [];
+      const syncedBodyCheck = (syncedPayload?.latestBodyCheck || null) as Record<
+        string,
+        unknown
+      > | null;
+      const syncedSamaptaEval = (syncedPayload?.samaptaEval || null) as {
+        hasAny?: boolean;
+        isPassed?: boolean;
+        isFailed?: boolean;
+      } | null;
+
+      const hasPassedSamapta =
+        Boolean(syncedSamaptaEval?.isPassed) ||
+        (Number(candRec?.samapta_score || 0) >= 61 &&
+          !String(candRec?.samapta_grade || '')
+            .toUpperCase()
+            .startsWith('TIDAK'));
+
+      const hasCompletedAssessment =
+        syncedPsychotests.some(
+          (p) => String(p.status || '').toUpperCase() === 'COMPLETED'
+        ) ||
+        (Boolean(syncedBodyCheck) &&
+          Number(syncedBodyCheck?.overall_stakes || 0) < 4) ||
+        Boolean(syncedSamaptaEval?.hasAny) ||
+        Number(candRec?.samapta_score || 0) > 0;
 
       // Gabungkan peta metadata lowongan dari job_vacancies, job_orders, dan fallback
       const metaByCode = new Map<
@@ -239,7 +330,6 @@ function PortalInnerContent() {
         }
       }
 
-      // Kumpulkan daftar kode lowongan yang dilamar pelamar
       const appRows = (!appsRes.error && appsRes.data
         ? (appsRes.data as Record<string, unknown>[])
         : []);
@@ -268,16 +358,17 @@ function PortalInnerContent() {
           if (c && !orderedCodes.includes(c)) orderedCodes.push(c);
         }
         if (orderedCodes.length === 0 && candRec.vacancy_code) {
-          const singleCode = String(candRec.vacancy_code)
-            .trim()
-            .toUpperCase();
-          if (singleCode) orderedCodes.push(singleCode);
+          for (const part of String(candRec.vacancy_code).split(/[,;|]+/)) {
+            const singleCode = part.trim().toUpperCase();
+            if (singleCode && !orderedCodes.includes(singleCode)) {
+              orderedCodes.push(singleCode);
+            }
+          }
         }
       }
 
       setAppliedVacancies(orderedCodes);
 
-      // Peta data screening dari tabel applicants
       const screeningRows = (!screeningRes.error && screeningRes.data
         ? (screeningRes.data as Record<string, unknown>[])
         : []);
@@ -290,7 +381,6 @@ function PortalInnerContent() {
         }
       }
 
-      // Peta data plotting/reservasi dari tabel job_order_reservations
       const resvByCode = new Map<string, Record<string, unknown>>();
       for (const rr of candidateReservations) {
         const joId = String(rr.job_order_id || '').trim();
@@ -304,7 +394,6 @@ function PortalInnerContent() {
         }
       }
 
-      // Susun detail progres seleksi untuk setiap posisi yang dilamar
       const candGlobalStatus = String(candRec?.status || 'SCREENING')
         .trim()
         .toUpperCase();
@@ -312,211 +401,367 @@ function PortalInnerContent() {
         .trim()
         .toUpperCase();
 
-      const detailedProgress: VacancySelectionProgress[] = orderedCodes.map(
-        (code, idx) => {
-          const meta = metaByCode.get(code);
-          const caRow = appRowByCode.get(code);
-          const scrRow =
-            screeningByCode.get(code) ||
-            (orderedCodes.length === 1 && screeningRows.length === 1
-              ? screeningRows[0]
-              : undefined);
-          const rsvRow = resvByCode.get(code);
+      const approvedReservation =
+        candidateReservations.find((r) =>
+          ['APPROVED', 'DEPLOYED'].includes(String(r.status || '').toUpperCase())
+        ) || null;
 
-          const matchedPlacement =
-            candidatePlacements.find((pl) => {
-              const pJoId = String(pl.job_order_id || '').trim();
-              return pJoId && codeById.get(pJoId) === code;
-            }) ||
-            (orderedCodes.length === 1 && candidatePlacements.length > 0
-              ? candidatePlacements[0]
-              : undefined);
+      const hasGlobalDeployment =
+        Boolean(primaryPkwt) ||
+        Boolean(primaryPlacement) ||
+        Boolean(approvedReservation) ||
+        candReadiness === 'DEPLOYED';
 
-          const title = String(
-            caRow?.vacancy_title || meta?.title || 'Tenaga Kerja Operasional'
-          ).trim();
-          const location = meta?.location || 'Penempatan Nasional';
-          const appliedAt = formatIndoDate(
-            String(caRow?.created_at || scrRow?.created_at || '')
-          );
+      const winningJoId = String(
+        primaryPkwt?.job_order_id ||
+          primaryPlacement?.job_order_id ||
+          approvedReservation?.job_order_id ||
+          ''
+      ).trim();
 
-          const scrStatus = String(scrRow?.screening_status || '')
-            .trim()
-            .toUpperCase();
-          const rsvStatus = String(rsvRow?.status || '')
-            .trim()
-            .toUpperCase();
-          const caStatus = String(caRow?.status || '')
-            .trim()
-            .toUpperCase();
+      const winningVacancyCode =
+        (syncedPayload?.deployedVacancyCode
+          ? String(syncedPayload.deployedVacancyCode).trim().toUpperCase()
+          : null) ||
+        (winningJoId ? codeById.get(winningJoId) || null : null);
 
-          const recruiterNote =
-            (scrRow?.screening_notes
-              ? String(scrRow.screening_notes).trim()
-              : null) ||
-            (rsvRow?.notes ? String(rsvRow.notes).trim() : null);
+      const buildDeploymentSummary = (
+        pkwtRec?: Record<string, unknown> | null,
+        placeRec?: Record<string, unknown> | null,
+        fallbackLoc?: string
+      ): string => {
+        const source = pkwtRec || placeRec;
+        if (!source) {
+          return `Status Penempatan: AKTIF / DEPLOYED • Lokasi: ${fallbackLoc || 'Penempatan Operasional'}`;
+        }
+        const pkwtNum = String(pkwtRec?.pkwt_number || '').trim();
+        const stNum = String(
+          pkwtRec?.surat_tugas_number || placeRec?.surat_tugas_number || ''
+        ).trim();
+        const clientObj = source.client_users as {
+          user_code?: string;
+          user_name?: string;
+        } | null;
+        const siteObj = source.client_sites as { site_name?: string } | null;
+        const branchObj = source.branches as { name?: string } | null;
+        const posTitle = String(source.position_title || '').trim();
 
-          let placementDetail: string | null = null;
-          if (matchedPlacement) {
-            const stNum = String(
-              matchedPlacement.surat_tugas_number || '-'
-            ).trim();
-            const clientObj = matchedPlacement.client_users as {
-              name?: string;
-            } | null;
-            const siteObj = matchedPlacement.client_sites as {
-              site_name?: string;
-            } | null;
-            const targetSite =
-              siteObj?.site_name || clientObj?.name || location;
-            placementDetail = `No. Surat Tugas: ${stNum} • Lokasi Penempatan: ${targetSite}`;
-          }
+        const schemeLabel = clientObj?.user_name
+          ? `${clientObj.user_code ? `${clientObj.user_code} - ` : ''}${clientObj.user_name}`
+          : 'Kebutuhan Stok Internal Cabang';
+        const locParts = [
+          branchObj?.name ? `Cabang ${branchObj.name}` : '',
+          siteObj?.site_name || '',
+          posTitle,
+        ].filter(Boolean);
 
-          // Evaluasi kondisi tidak lolos / ditolak
-          if (
-            scrStatus === 'REJECTED' ||
-            rsvStatus === 'REJECTED' ||
-            caStatus === 'REJECTED'
-          ) {
-            return {
-              vacancyCode: code,
-              title,
-              location,
-              appliedAt,
-              stageStep: 1,
-              isRejected: true,
-              badgeText: 'TIDAK LOLOS SELEKSI',
-              stageTitle: 'Lamaran Belum Memenuhi Kualifikasi Posisi',
-              explanation:
-                'Berdasarkan hasil evaluasi tim rekrutmen, profil atau berkas Anda belum sesuai dengan persyaratan khusus untuk posisi ini.',
-              nextAction:
-                'Anda tetap dapat memantau status lamaran pada posisi lainnya atau memperbarui kelengkapan berkas di profil Anda.',
-              recruiterNote,
-              placementDetail: null,
-            };
-          }
+        const startStr = formatIndoDate(String(source.start_date || ''));
+        const endStr = formatIndoDate(String(source.end_date || ''));
+        const periodLabel = startStr
+          ? `Periode: ${startStr} s/d ${endStr || 'Selesai'}`
+          : '';
 
-          // Tahap 4: Penempatan Aktif / PKWT / Siap PKWT (APPROVED)
-          if (
-            matchedPlacement ||
-            rsvStatus === 'APPROVED' ||
-            (candReadiness === 'DEPLOYED' && orderedCodes.length === 1)
-          ) {
-            const isApprovedOnly = !matchedPlacement && rsvStatus === 'APPROVED';
-            return {
+        return [
+          pkwtNum ? `No. PKWT: ${pkwtNum}` : '',
+          stNum ? `No. Surat Tugas: ${stNum}` : '',
+          `Skema: ${schemeLabel}${locParts.length > 0 ? ` (${locParts.join(' • ')})` : ''}`,
+          periodLabel,
+        ]
+          .filter(Boolean)
+          .join(' • ');
+      };
+
+      const activeDeploymentDetail = hasGlobalDeployment
+        ? buildDeploymentSummary(primaryPkwt, primaryPlacement, 'Penempatan Operasional')
+        : null;
+
+      const detailedProgress: VacancySelectionProgress[] = [];
+
+      // Jika kandidat ditempatkan melalui jalur Kebutuhan Stok Internal Cabang (atau Job Order di luar 2 lowongan publik),
+      // tampilkan 1 Kartu Utama Penempatan Aktif agar tidak menduplikasi status pada lowongan publik!
+      const isDeployedOutsidePublicList =
+        hasGlobalDeployment &&
+        (!winningVacancyCode || !orderedCodes.includes(winningVacancyCode));
+
+      if (isDeployedOutsidePublicList) {
+        const source = primaryPkwt || primaryPlacement;
+        const clientObj = source?.client_users as {
+          user_code?: string;
+          user_name?: string;
+        } | null;
+        const siteObj = source?.client_sites as { site_name?: string } | null;
+        const branchObj = source?.branches as { name?: string } | null;
+        const posTitle = String(
+          source?.position_title || 'Penempatan Operasional Aktif'
+        ).trim();
+        const locLabel = clientObj?.user_name
+          ? `${clientObj.user_name}${siteObj?.site_name ? ` — ${siteObj.site_name}` : ''}`
+          : `Kebutuhan Stok Internal Cabang${branchObj?.name ? ` (${branchObj.name})` : ''}`;
+
+        detailedProgress.push({
+          vacancyCode: String(
+            primaryPkwt?.pkwt_number ||
+              primaryPlacement?.surat_tugas_number ||
+              'PENEMPATAN-AKTIF'
+          ),
+          title: posTitle,
+          location: locLabel,
+          appliedAt: formatIndoDate(
+            String(primaryPkwt?.start_date || primaryPlacement?.start_date || '')
+          ),
+          stageStep: 4,
+          isRejected: false,
+          isDeactivated: false,
+          trackBadgeLabel: clientObj?.user_name
+            ? 'PENEMPATAN KLIEN AKTIF'
+            : 'JALUR KEBUTUHAN INTERNAL CABANG',
+          badgeText: primaryPkwt
+            ? 'TAHAP 4 • PENEMPATAN & PKWT AKTIF'
+            : 'TAHAP 4 • PENEMPATAN & SURAT TUGAS AKTIF',
+          stageTitle: primaryPkwt
+            ? 'Resmi Ditempatkan — Kontrak PKWT & Surat Tugas Telah Terbit'
+            : 'Resmi Ditempatkan & Surat Tugas Penempatan Aktif',
+          explanation:
+            'Selamat! Anda telah resmi ditempatkan dengan 1 Kontrak PKWT & 1 Surat Tugas aktif. Sesuai kebijakan kepegawaian, seluruh jalur lamaran lowongan lainnya otomatis dinonaktifkan selama masa kontrak berjalan.',
+          nextAction:
+            'Periksa email terdaftar Anda untuk mengunduh salinan PKWT / Surat Tugas dan koordinasi jadwal mulai tugas dengan Koordinator Cabang.',
+          recruiterNote: null,
+          placementDetail: activeDeploymentDetail,
+        });
+      }
+
+      // Evaluasi setiap lowongan publik yang dilamar kandidat
+      orderedCodes.forEach((code, idx) => {
+        const meta = metaByCode.get(code);
+        const caRow = appRowByCode.get(code);
+        const scrRow =
+          screeningByCode.get(code) ||
+          (orderedCodes.length === 1 && screeningRows.length === 1
+            ? screeningRows[0]
+            : undefined);
+        const rsvRow = resvByCode.get(code);
+
+        const title = String(
+          caRow?.vacancy_title || meta?.title || 'Tenaga Kerja Operasional'
+        ).trim();
+        const location = meta?.location || 'Penempatan Nasional';
+        const appliedAt = formatIndoDate(
+          String(caRow?.created_at || scrRow?.created_at || '')
+        );
+
+        const scrStatus = String(scrRow?.screening_status || '')
+          .trim()
+          .toUpperCase();
+        const rsvStatus = String(rsvRow?.status || '')
+          .trim()
+          .toUpperCase();
+        const caStatus = String(caRow?.status || '')
+          .trim()
+          .toUpperCase();
+
+        const recruiterNote =
+          (scrRow?.screening_notes
+            ? String(scrRow.screening_notes).trim()
+            : null) ||
+          (rsvRow?.notes ? String(rsvRow.notes).trim() : null);
+
+        // 1. Jika kandidat SUDAH memiliki Penempatan / PKWT aktif:
+        if (hasGlobalDeployment) {
+          const isThisWinningVacancy =
+            Boolean(winningVacancyCode) && code === winningVacancyCode;
+
+          if (isThisWinningVacancy) {
+            const hasContractOrPlacement =
+              Boolean(primaryPkwt) || Boolean(primaryPlacement);
+            const isApprovedOnly =
+              !hasContractOrPlacement &&
+              rsvStatus === 'APPROVED' &&
+              candReadiness !== 'DEPLOYED';
+
+            detailedProgress.push({
               vacancyCode: code,
               title,
               location,
               appliedAt,
               stageStep: 4,
               isRejected: false,
+              isDeactivated: false,
+              trackBadgeLabel: `LOWONGAN #${idx + 1} • JALUR DITERIMA`,
               badgeText: isApprovedOnly
                 ? 'TAHAP 4 • LOLOS INTERVIEW (SIAP PKWT)'
-                : 'TAHAP 4 • PENEMPATAN & PKWT AKTIF',
+                : primaryPkwt
+                ? 'TAHAP 4 • PENEMPATAN & PKWT AKTIF'
+                : 'TAHAP 4 • PENEMPATAN & SURAT TUGAS AKTIF',
               stageTitle: isApprovedOnly
                 ? 'Lolos Seleksi Klien & Menunggu Penerbitan PKWT / Surat Tugas'
-                : 'Resmi Ditempatkan & Kontrak PKWT / Surat Tugas Aktif',
+                : primaryPkwt
+                ? 'Resmi Ditempatkan — Kontrak PKWT & Surat Tugas Telah Terbit'
+                : 'Resmi Ditempatkan & Surat Tugas Penempatan Aktif',
               explanation: isApprovedOnly
-                ? 'Selamat! Anda telah dinyatakan lulus seleksi untuk posisi ini. Tim HR sedang menyiapkan dokumen PKWT dan Surat Tugas penempatan kerja Anda.'
-                : 'Anda telah resmi diterbitkan Surat Tugas / PKWT untuk bertugas pada posisi dan lokasi penempatan ini.',
-              nextAction: isApprovedOnly
-                ? 'Pastikan nomor WhatsApp aktif untuk menerima jadwal penandatanganan PKWT dan pengarahan awal (onboarding).'
-                : 'Silakan koordinasi dengan Koordinator Lapangan / HR sesuai jadwal mulai tugas pada Surat Tugas Anda.',
-              recruiterNote,
-              placementDetail,
-            };
-          }
-
-          // Tahap 3: Plotting Job Order / Interview Klien / Lolos Screening (PROMOTED / READY)
-          if (
-            rsvStatus === 'INTERVIEW_CLIENT' ||
-            rsvStatus === 'RESERVED' ||
-            scrStatus === 'PROMOTED' ||
-            candReadiness === 'READY'
-          ) {
-            const isClientInterview = rsvStatus === 'INTERVIEW_CLIENT';
-            const isReserved = rsvStatus === 'RESERVED';
-            return {
-              vacancyCode: code,
-              title,
-              location,
-              appliedAt,
-              stageStep: 3,
-              isRejected: false,
-              badgeText: isClientInterview
-                ? 'TAHAP 3 • INTERVIEW KLIEN'
-                : isReserved
-                ? 'TAHAP 3 • TERPLOTTING KUOTA'
-                : 'TAHAP 3 • LOLOS SCREENING (READY)',
-              stageTitle: isClientInterview
-                ? 'Dijadwalkan Wawancara / Konfirmasi Pengguna Jasa (Klien)'
-                : isReserved
-                ? 'Masuk Daftar Kandidat Terpilih (Reserved) pada Lowongan Ini'
-                : 'Lolos Verifikasi & Masuk Daftar Kandidat Siap Penempatan (READY)',
-              explanation: isClientInterview
-                ? 'Berkas dan kualifikasi Anda untuk posisi ini telah lolos evaluasi internal dan sedang diajukan pada tahap interview dengan pihak klien.'
-                : isReserved
-                ? 'Profil Anda telah di-plotting oleh tim operasional ke dalam kuota kebutuhan posisi ini dan sedang menunggu jadwal interview klien atau persetujuan penempatan.'
-                : 'Lamaran Anda untuk posisi ini telah memenuhi standar administrasi dan siap di-plotting ke kebutuhan proyek / klien terkait.',
+                ? 'Selamat! Anda telah dinyatakan lulus seleksi pada lowongan ini. Tim HR sedang menyiapkan dokumen PKWT dan Surat Tugas penempatan kerja Anda.'
+                : 'Selamat! Kontrak PKWT dan Surat Tugas penempatan kerja Anda pada lowongan ini telah resmi diterbitkan.',
               nextAction:
-                'Pantau notifikasi WhatsApp/Email dari tim rekrutmen PT. Bani Ismail Indonesia untuk jadwal interview klien atau konfirmasi penempatan.',
+                'Periksa email terdaftar Anda untuk mengunduh salinan PKWT / Surat Tugas dan koordinasi jadwal mulai tugas dengan Koordinator Cabang.',
               recruiterNote,
-              placementDetail: null,
-            };
+              placementDetail: activeDeploymentDetail,
+            });
+            return;
           }
 
-          // Tahap 2: Verifikasi Berkas & Tes Samapta / Lisensi
-          if (
-            scrStatus === 'DOCUMENT_VERIFIED' ||
-            scrStatus === 'SAMAPTA_SCHEDULED' ||
-            candGlobalStatus.includes('SAMAPTA') ||
-            candGlobalStatus.includes('VERIFIED')
-          ) {
-            return {
-              vacancyCode: code,
-              title,
-              location,
-              appliedAt,
-              stageStep: 2,
-              isRejected: false,
-              badgeText: 'TAHAP 2 • TES SAMAPTA & LISENSI',
-              stageTitle:
-                'Berkas Terverifikasi — Proses Evaluasi Fisik, Samapta & Lisensi',
-              explanation:
-                'Dokumen lamaran Anda pada posisi ini telah dinyatakan lengkap. Saat ini tim melakukan penilaian kesamaptaan jasmani, pemeriksaan kesehatan/fisik, dan validasi sertifikat/KTA.',
-              nextAction:
-                'Siapkan dokumen asli (KTP, Ijazah, SKCK, KTA/Sertifikat) saat dipanggil mengikuti tes samapta dan cek fisik di cabang.',
-              recruiterNote,
-              placementDetail: null,
-            };
-          }
+          // Jalur lowongan lainnya otomatis NONAKTIF (Cascade Deactivation)
+          detailedProgress.push({
+            vacancyCode: code,
+            title,
+            location,
+            appliedAt,
+            stageStep: 3,
+            isRejected: false,
+            isDeactivated: true,
+            trackBadgeLabel: `LOWONGAN #${idx + 1}`,
+            badgeText: 'NONAKTIF • SUDAH PENEMPATAN KERJA',
+            stageTitle:
+              'Jalur Seleksi Otomatis Dinonaktifkan (1 Kandidat = 1 Penempatan Aktif)',
+            explanation:
+              'Sesuai ketentuan HRIS PT. Bani Ismail Indonesia, setiap tenaga kerja hanya memiliki 1 Surat Tugas dan 1 PKWT aktif. Karena Anda telah resmi ditempatkan pada jalur lain, proses seleksi pada posisi ini otomatis ditutup.',
+            nextAction:
+              'Tidak diperlukan tindakan pada lowongan ini. Silakan fokus pada penempatan kerja aktif Anda di atas.',
+            recruiterNote,
+            placementDetail: activeDeploymentDetail
+              ? `Penempatan Aktif Saat Ini: ${activeDeploymentDetail}`
+              : null,
+          });
+          return;
+        }
 
-          // Tahap 1: Screening Administrasi (SUBMITTED / APPLIED)
-          return {
+        // 2. Evaluasi kondisi tidak lolos / ditolak
+        if (
+          scrStatus === 'REJECTED' ||
+          rsvStatus === 'REJECTED' ||
+          caStatus === 'REJECTED'
+        ) {
+          detailedProgress.push({
             vacancyCode: code,
             title,
             location,
             appliedAt,
             stageStep: 1,
-            isRejected: false,
-            badgeText: `TAHAP 1 • SCREENING ADMINISTRASI (POSISI #${idx + 1})`,
-            stageTitle:
-              'Lamaran Terdaftar — Sedang Ditinjau Tim Rekrutmen',
+            isRejected: true,
+            isDeactivated: false,
+            trackBadgeLabel: `LOWONGAN #${idx + 1}`,
+            badgeText: 'TIDAK LOLOS SELEKSI',
+            stageTitle: 'Lamaran Belum Memenuhi Kualifikasi Posisi',
             explanation:
-              'Lamaran Anda untuk posisi ini sudah masuk ke database rekrutmen. Tim HR sedang memeriksa kesesuaian biodata, pengalaman, pendidikan, dan kelengkapan 8 dokumen wajib.',
+              'Berdasarkan hasil evaluasi tim rekrutmen, profil atau berkas Anda belum sesuai dengan persyaratan khusus untuk posisi ini.',
             nextAction:
-              'Pastikan seluruh dokumen wajib pada Poin 6 di tab Edit / Update Data Diri sudah terunggah jelas agar proses screening berjalan lebih cepat.',
+              'Anda tetap dapat memantau status lamaran pada posisi lainnya atau memperbarui kelengkapan berkas di profil Anda.',
             recruiterNote,
             placementDetail: null,
-          };
+          });
+          return;
         }
-      );
+
+        // 3. Tahap 3: Plotting Job Order / Interview Klien / Lolos Asesmen & Samapta
+        if (
+          rsvStatus === 'INTERVIEW_CLIENT' ||
+          rsvStatus === 'RESERVED' ||
+          scrStatus === 'PROMOTED' ||
+          caStatus === 'PROMOTED' ||
+          candReadiness === 'READY' ||
+          candReadiness === 'RESERVED' ||
+          hasPassedSamapta
+        ) {
+          const isClientInterview = rsvStatus === 'INTERVIEW_CLIENT';
+          const isReserved =
+            rsvStatus === 'RESERVED' || candReadiness === 'RESERVED';
+          detailedProgress.push({
+            vacancyCode: code,
+            title,
+            location,
+            appliedAt,
+            stageStep: 3,
+            isRejected: false,
+            isDeactivated: false,
+            trackBadgeLabel: `LOWONGAN #${idx + 1}`,
+            badgeText: isClientInterview
+              ? 'TAHAP 3 • INTERVIEW KLIEN'
+              : isReserved
+              ? 'TAHAP 3 • TERPLOTTING KUOTA'
+              : 'TAHAP 3 • TALENT POOL / SIAP PLOTTING (READY)',
+            stageTitle: isClientInterview
+              ? 'Dijadwalkan Wawancara / Konfirmasi Pengguna Jasa (Klien)'
+              : isReserved
+              ? 'Masuk Daftar Kandidat Terpilih (Reserved) pada Lowongan Ini'
+              : 'Lulus Evaluasi Fisik, Psikotes & Samapta — Masuk Talent Pool (READY)',
+            explanation: isClientInterview
+              ? 'Berkas dan kualifikasi Anda untuk posisi ini telah lolos evaluasi internal dan sedang diajukan pada tahap interview dengan pihak klien.'
+              : isReserved
+              ? 'Profil Anda telah di-plotting oleh tim operasional ke dalam kuota kebutuhan posisi ini dan sedang menunggu jadwal interview klien atau persetujuan penempatan.'
+              : 'Seluruh tahapan evaluasi dasar (Administrasi, Psikotes, Cek Fisik & Kesamaptaan) telah terpenuhi. Profil Anda berstatus READY pada Talent Pool untuk di-plotting ke proyek/klien.',
+            nextAction:
+              'Pantau notifikasi WhatsApp/Email dari tim rekrutmen PT. Bani Ismail Indonesia untuk jadwal interview klien atau penerbitan Surat Tugas / PKWT.',
+            recruiterNote,
+            placementDetail: null,
+          });
+          return;
+        }
+
+        // 4. Tahap 2: Verifikasi Berkas & Tes Samapta / Cek Fisik / Psikotes
+        if (
+          scrStatus === 'DOCUMENT_VERIFIED' ||
+          scrStatus === 'SAMAPTA_SCHEDULED' ||
+          caStatus === 'VERIFIED' ||
+          candGlobalStatus.includes('SAMAPTA') ||
+          candGlobalStatus.includes('VERIFIED') ||
+          hasCompletedAssessment
+        ) {
+          detailedProgress.push({
+            vacancyCode: code,
+            title,
+            location,
+            appliedAt,
+            stageStep: 2,
+            isRejected: false,
+            isDeactivated: false,
+            trackBadgeLabel: `LOWONGAN #${idx + 1}`,
+            badgeText: 'TAHAP 2 • TES SAMAPTA & LISENSI',
+            stageTitle:
+              'Tahap Asesmen Berjalan — Evaluasi Fisik, Psikotes, Samapta & Lisensi',
+            explanation:
+              'Data lamaran dan hasil asesmen awal Anda telah tercatat. Tim rekrutmen & operasional sedang memfinalisasi evaluasi kesamaptaan jasmani, pemeriksaan kesehatan/fisik, serta validasi lisensi/KTA.',
+            nextAction:
+              'Pastikan hasil Psikotes Online, Cek Fisik, dan Tes Samapta telah lengkap agar profil otomatis dipromosikan ke Talent Pool (Tahap 3).',
+            recruiterNote,
+            placementDetail: null,
+          });
+          return;
+        }
+
+        // 5. Tahap 1: Screening Administrasi
+        detailedProgress.push({
+          vacancyCode: code,
+          title,
+          location,
+          appliedAt,
+          stageStep: 1,
+          isRejected: false,
+          isDeactivated: false,
+          trackBadgeLabel: `LOWONGAN #${idx + 1}`,
+          badgeText: `TAHAP 1 • SCREENING ADMINISTRASI (POSISI #${idx + 1})`,
+          stageTitle:
+            'Lamaran Terdaftar — Sedang Ditinjau Tim Rekrutmen',
+          explanation:
+            'Lamaran Anda untuk posisi ini sudah masuk ke database rekrutmen. Tim HR sedang memeriksa kesesuaian biodata, pengalaman, pendidikan, dan kelengkapan 8 dokumen wajib.',
+          nextAction:
+            'Pastikan seluruh dokumen wajib pada Poin 6 di tab Edit / Update Data Diri sudah terunggah jelas, lalu selesaikan Psikotes Online.',
+          recruiterNote,
+          placementDetail: null,
+        });
+      });
 
       setSelectionDetails(detailedProgress);
     },
     [supabase, initialVacancy, vacancies]
   );
-
   useEffect(() => {
     let mounted = true;
     let activeEmail = '';
@@ -829,8 +1074,9 @@ function PortalInnerContent() {
 
                 <select
                   value={selectedVacancyCode}
+                  disabled={Boolean(placementInfo)}
                   onChange={(e) => setSelectedVacancyCode(e.target.value)}
-                  className="w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3.5 py-2.5 text-xs font-bold text-[#3B261D] md:w-96"
+                  className="w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3.5 py-2.5 text-xs font-bold text-[#3B261D] disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-400 md:w-96"
                 >
                   <option value="">-- Umum / Semua Posisi Tersedia --</option>
                   {vacancies.map((v) => {
@@ -850,7 +1096,14 @@ function PortalInnerContent() {
                 </select>
               </div>
 
-              {reachedMaxApplications && (
+              {placementInfo ? (
+                <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <span>
+                    Status akun Anda saat ini adalah PENEMPATAN AKTIF (PKWT / Surat Tugas terbit). Pengajuan lamaran lowongan baru dikunci otomatis selama masa kontrak aktif berjalan.
+                  </span>
+                </div>
+              ) : reachedMaxApplications && (
                 <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
                   <span>
@@ -1018,14 +1271,28 @@ function PortalInnerContent() {
                       return (
                         <div
                           key={item.vacancyCode}
-                          className="rounded-3xl border border-[#B87A68]/25 bg-white/95 p-6 shadow-md"
+                          className={`rounded-3xl border p-6 shadow-md transition ${
+                            item.isDeactivated
+                              ? 'border-stone-300 bg-stone-50/90 opacity-90'
+                              : item.stageStep === 4
+                              ? 'border-emerald-300 bg-white ring-1 ring-emerald-200'
+                              : 'border-[#B87A68]/25 bg-white/95'
+                          }`}
                         >
-                          {/* Header Kartu Lowongan */}
+                          {/* Header Kartu Lowongan / Jalur Penempatan */}
                           <div className="flex flex-col justify-between gap-3 border-b border-[#B87A68]/15 pb-4 md:flex-row md:items-start">
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded-lg bg-[#FAF0E6] px-2.5 py-1 text-[11px] font-extrabold text-[#7A5140]">
-                                  LOWONGAN #{idx + 1}
+                                <span
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold ${
+                                    item.isDeactivated
+                                      ? 'bg-stone-200 text-stone-700'
+                                      : item.stageStep === 4
+                                      ? 'bg-emerald-100 text-emerald-900'
+                                      : 'bg-[#FAF0E6] text-[#7A5140]'
+                                  }`}
+                                >
+                                  {item.trackBadgeLabel || `LOWONGAN #${idx + 1}`}
                                 </span>
                                 <span className="rounded-lg border border-[#B87A68]/35 bg-[#FDF8F3] px-2.5 py-1 font-mono text-xs font-extrabold text-[#3B261D]">
                                   {item.vacancyCode}
@@ -1033,7 +1300,9 @@ function PortalInnerContent() {
                                 {item.appliedAt && (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A5140]">
                                     <Calendar className="h-3.5 w-3.5 text-[#B87A68]" />
-                                    Dilamar: {item.appliedAt}
+                                    {item.stageStep === 4 && !item.isDeactivated
+                                      ? `Mulai Tugas: ${item.appliedAt}`
+                                      : `Dilamar: ${item.appliedAt}`}
                                   </span>
                                 )}
                               </div>
@@ -1051,6 +1320,8 @@ function PortalInnerContent() {
                               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold ${
                                 item.isRejected
                                   ? 'border border-red-300 bg-red-50 text-red-800'
+                                  : item.isDeactivated
+                                  ? 'border border-stone-300 bg-stone-200/80 text-stone-700'
                                   : item.stageStep === 4
                                   ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
                                   : item.stageStep >= 2
@@ -1060,6 +1331,8 @@ function PortalInnerContent() {
                             >
                               {item.isRejected ? (
                                 <XCircle className="h-3.5 w-3.5 text-red-600" />
+                              ) : item.isDeactivated ? (
+                                <Clock className="h-3.5 w-3.5 text-stone-600" />
                               ) : (
                                 <CheckCircle2 className="h-3.5 w-3.5 text-[#4E6B4B]" />
                               )}
@@ -1067,19 +1340,25 @@ function PortalInnerContent() {
                             </span>
                           </div>
 
-                          {/* Stepper 4 Tahap Khusus Lowongan Ini */}
+                          {/* Stepper 4 Tahap Khusus Jalur Ini */}
                           <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-4">
                             {steps.map((s) => {
                               const Icon = s.icon;
                               const isCompleted =
-                                !item.isRejected && item.stageStep > s.step;
+                                !item.isRejected &&
+                                !item.isDeactivated &&
+                                item.stageStep > s.step;
                               const isCurrent =
-                                !item.isRejected && item.stageStep === s.step;
+                                !item.isRejected &&
+                                !item.isDeactivated &&
+                                item.stageStep === s.step;
                               return (
                                 <div
                                   key={s.step}
                                   className={`rounded-2xl border p-3.5 transition ${
-                                    isCurrent
+                                    item.isDeactivated
+                                      ? 'border-stone-200 bg-stone-100/70 text-stone-400'
+                                      : isCurrent
                                       ? 'border-[#3B261D] bg-[#FAF0E6] text-[#3B261D] shadow-xs'
                                       : isCompleted
                                       ? 'border-[#8F9E8B] bg-[#EDF3EC]/75 text-[#3B261D]'
@@ -1089,7 +1368,9 @@ function PortalInnerContent() {
                                   <div className="flex items-center justify-between">
                                     <Icon className="h-4 w-4" />
                                     <span className="text-[10px] font-extrabold uppercase">
-                                      {isCompleted
+                                      {item.isDeactivated
+                                        ? 'Nonaktif'
+                                        : isCompleted
                                         ? 'Selesai'
                                         : isCurrent
                                         ? 'Tahap Ini'
@@ -1109,6 +1390,8 @@ function PortalInnerContent() {
                             className={`mt-5 rounded-2xl border p-4 ${
                               item.isRejected
                                 ? 'border-red-200 bg-red-50/70'
+                                : item.isDeactivated
+                                ? 'border-stone-300 bg-stone-100/80'
                                 : 'border-[#8F9E8B]/40 bg-[#FDF8F3]'
                             }`}
                           >
@@ -1117,6 +1400,8 @@ function PortalInnerContent() {
                                 className={`mt-0.5 h-4 w-4 shrink-0 ${
                                   item.isRejected
                                     ? 'text-red-600'
+                                    : item.isDeactivated
+                                    ? 'text-stone-500'
                                     : 'text-[#6B8068]'
                                 }`}
                               />
@@ -1141,8 +1426,20 @@ function PortalInnerContent() {
                                 )}
 
                                 {item.placementDetail && (
-                                  <div className="mt-2 flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 font-extrabold text-emerald-900">
-                                    <Building2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                                  <div
+                                    className={`mt-2 flex items-center gap-1.5 rounded-xl border px-3 py-2 font-extrabold ${
+                                      item.isDeactivated
+                                        ? 'border-stone-300 bg-white text-stone-700'
+                                        : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                    }`}
+                                  >
+                                    <Building2
+                                      className={`h-4 w-4 shrink-0 ${
+                                        item.isDeactivated
+                                          ? 'text-stone-600'
+                                          : 'text-emerald-700'
+                                      }`}
+                                    />
                                     <span>{item.placementDetail}</span>
                                   </div>
                                 )}

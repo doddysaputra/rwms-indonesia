@@ -34,6 +34,7 @@ export interface BodyCheckStakesBadgeProps {
   nik?: string | null;
   fullName?: string | null;
   detailed?: boolean;
+  canManage?: boolean;
   onNavigate?: (tabKey: string, recordId?: string) => void;
 }
 
@@ -57,10 +58,42 @@ if (typeof window !== 'undefined') {
   }
 }
 
-async function loadBodyCheckSummaries(forceRefresh = false): Promise<BodyCheckSummaryRecord[]> {
+async function fetchFromPortalApi(params?: {
+  candidateId?: string | null;
+  nip?: string | null;
+  nik?: string | null;
+  fullName?: string | null;
+}): Promise<BodyCheckSummaryRecord[]> {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.candidateId) qs.set('candidateId', String(params.candidateId));
+    if (params?.nip) qs.set('nip', String(params.nip));
+    if (params?.nik) qs.set('nik', String(params.nik));
+    if (params?.fullName) qs.set('fullName', String(params.fullName));
+
+    const res = await fetch(`/api/portal/body-check-summary?${qs.toString()}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json?.records) ? (json.records as BodyCheckSummaryRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadBodyCheckSummaries(
+  forceRefresh = false,
+  params?: {
+    candidateId?: string | null;
+    nip?: string | null;
+    nik?: string | null;
+    fullName?: string | null;
+  }
+): Promise<BodyCheckSummaryRecord[]> {
   const isFresh = cachedRecords !== null && Date.now() - cachedAtMs < CACHE_TTL_MS;
-  if (isFresh && !forceRefresh) {
-    return cachedRecords!;
+  if (isFresh && !forceRefresh && cachedRecords && cachedRecords.length > 0) {
+    return cachedRecords;
   }
   if (inflightPromise && !forceRefresh) {
     return inflightPromise;
@@ -77,13 +110,21 @@ async function loadBodyCheckSummaries(forceRefresh = false): Promise<BodyCheckSu
         .order('exam_date', { ascending: false })
         .order('created_at', { ascending: false });
 
-      if (error || !data) {
-        return cachedRecords ?? [];
+      if (!error && Array.isArray(data) && data.length > 0) {
+        cachedRecords = data as unknown as BodyCheckSummaryRecord[];
+        cachedAtMs = Date.now();
+        return cachedRecords;
       }
 
-      cachedRecords = data as unknown as BodyCheckSummaryRecord[];
-      cachedAtMs = Date.now();
-      return cachedRecords;
+      // Fallback ke API server jika query client terhalang RLS (mis. pada portal pelamar)
+      const apiRecords = await fetchFromPortalApi(params);
+      if (apiRecords.length > 0) {
+        cachedRecords = apiRecords;
+        cachedAtMs = Date.now();
+        return cachedRecords;
+      }
+
+      return cachedRecords ?? [];
     } finally {
       inflightPromise = null;
     }
@@ -106,16 +147,26 @@ export default function BodyCheckStakesBadge({
   nik,
   fullName,
   detailed = false,
+  canManage,
   onNavigate,
 }: BodyCheckStakesBadgeProps) {
   const [records, setRecords] = useState<BodyCheckSummaryRecord[]>(cachedRecords ?? []);
   const [loaded, setLoaded] = useState<boolean>(cachedRecords !== null);
 
+  const isPortalRoute =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/portal');
+  const allowManageAction = canManage !== undefined ? Boolean(canManage) : !isPortalRoute;
+
   useEffect(() => {
     let active = true;
 
     const sync = async (force = false) => {
-      const list = await loadBodyCheckSummaries(force);
+      const list = await loadBodyCheckSummaries(force, {
+        candidateId,
+        nip,
+        nik,
+        fullName,
+      });
       if (active) {
         setRecords(list);
         setLoaded(true);
@@ -132,7 +183,7 @@ export default function BodyCheckStakesBadge({
       active = false;
       window.removeEventListener('rwms:body-check-updated', handleUpdated);
     };
-  }, []);
+  }, [candidateId, nip, nik, fullName]);
 
   const matchedRecord = React.useMemo(() => {
     if (!records.length) return null;
@@ -172,6 +223,8 @@ export default function BodyCheckStakesBadge({
 
   const handleOpenBodyCheck = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!allowManageAction) return;
+
     const targetCandId = String(
       matchedRecord?.candidate_id || candidateId || ''
     ).trim();
@@ -216,14 +269,25 @@ export default function BodyCheckStakesBadge({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenBodyCheck}
-            className="rounded-lg bg-[#3B261D] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#523629]"
-          >
-            Input Cek Fisik
-          </button>
+          {allowManageAction && (
+            <button
+              type="button"
+              onClick={handleOpenBodyCheck}
+              className="rounded-lg bg-[#3B261D] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#523629]"
+            >
+              Input Cek Fisik
+            </button>
+          )}
         </div>
+      );
+    }
+
+    if (!allowManageAction) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-0.5 text-[10px] font-semibold text-stone-500">
+          <Stethoscope className="h-2.5 w-2.5 text-stone-400" />
+          <span>Belum Cek Fisik</span>
+        </span>
       );
     }
 
@@ -243,10 +307,10 @@ export default function BodyCheckStakesBadge({
   const stakes = Number(matchedRecord.overall_stakes || 1);
   const badgeStyle =
     stakes <= 2
-      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
       : stakes === 3
-      ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
-      : 'border-red-200 bg-red-50 text-red-800 hover:bg-red-100';
+      ? 'border-amber-200 bg-amber-50 text-amber-900'
+      : 'border-red-200 bg-red-50 text-red-800';
 
   const summaryTooltip = `Cek Fisik (${matchedRecord.exam_date}) • STAKES ${stakes} (${matchedRecord.recommendation}) • IMT: ${matchedRecord.bmi_value ?? '-'} (${matchedRecord.bmi_category ?? '-'}) • TD: ${matchedRecord.systolic_mmhg ?? '-'}/${matchedRecord.diastolic_mmhg ?? '-'} mmHg`;
 
@@ -260,13 +324,15 @@ export default function BodyCheckStakesBadge({
               Hasil Cek Fisik (Body Check): STAKES {stakes} — {matchedRecord.recommendation}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenBodyCheck}
-            className="rounded-lg bg-white/90 px-2.5 py-1 text-[11px] font-bold text-[#3B261D] shadow-sm transition hover:bg-white"
-          >
-            Buka Modul Cek Fisik
-          </button>
+          {allowManageAction && (
+            <button
+              type="button"
+              onClick={handleOpenBodyCheck}
+              className="rounded-lg bg-white/90 px-2.5 py-1 text-[11px] font-bold text-[#3B261D] shadow-sm transition hover:bg-white"
+            >
+              Buka Modul Cek Fisik
+            </button>
+          )}
         </div>
 
         <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-3">
@@ -299,12 +365,26 @@ export default function BodyCheckStakesBadge({
     );
   }
 
+  if (!allowManageAction) {
+    return (
+      <span
+        title={summaryTooltip}
+        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badgeStyle}`}
+      >
+        <Stethoscope className="h-2.5 w-2.5 shrink-0" />
+        <span>
+          STAKES {stakes} • {matchedRecord.recommendation}
+        </span>
+      </span>
+    );
+  }
+
   return (
     <button
       type="button"
       onClick={handleOpenBodyCheck}
       title={summaryTooltip}
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold transition ${badgeStyle}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold transition hover:opacity-90 ${badgeStyle}`}
     >
       <Stethoscope className="h-2.5 w-2.5 shrink-0" />
       <span>

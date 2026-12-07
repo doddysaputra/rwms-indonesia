@@ -19,8 +19,10 @@ import {
   MapPin,
   QrCode,
   Save,
+  ShieldCheck,
   Upload,
   User,
+  X,
 } from 'lucide-react';
 
 export interface CandidateFullRecord {
@@ -126,6 +128,16 @@ export default function CandidateProfileForm({
   onCancel,
 }: CandidateProfileFormProps) {
   const [documentsState, setDocumentsState] = useState<ApplicantDocumentsMap>({});
+  const [pdpConsentAccepted, setPdpConsentAccepted] = useState<boolean>(
+    Boolean((initialData as any)?.id || candidateId)
+  );
+  const [showPdpModal, setShowPdpModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    if ((initialData as any)?.id || candidateId) {
+      setPdpConsentAccepted(true);
+    }
+  }, [initialData, candidateId]);
 
       // PORTAL_POST_SAVE_SYNC: Simpan documents, vacancy_code, candidate_applications & applicants
   const syncPortalCandidateExtras = async (
@@ -1192,6 +1204,18 @@ export default function CandidateProfileForm({
           nik={(initialData as any).nik}
           fullName={(initialData as any).full_name}
           detailed={true}
+          canManage={
+            !isPublicPortal &&
+            [
+              'RECRUITER',
+              'HR_ADMIN',
+              'ADMIN',
+              'MANAGER',
+              'OPERATIONAL_MANAGER',
+              'GENERAL_MANAGER',
+              'SUPER_ADMIN',
+            ].includes(String(userRole || '').trim().toUpperCase())
+          }
         />
       )}
       {/* Header Form & Tombol Cetak Kartu Bukti Pendaftaran */}
@@ -2094,10 +2118,48 @@ export default function CandidateProfileForm({
               />
             )}
 
+          {isPublicPortal && (
+            <div className="w-full rounded-2xl border border-[#B87A68]/35 bg-[#FDF8F3] p-4 text-left">
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={pdpConsentAccepted}
+                  onChange={(e) => setPdpConsentAccepted(e.target.checked)}
+                  required
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#B87A68] text-[#3B261D] focus:ring-[#B87A68]"
+                />
+                <span className="text-xs leading-relaxed text-[#3B261D]">
+                  Saya menyatakan bahwa seluruh data dan dokumen yang saya unggah adalah benar, serta memberikan{' '}
+                  <strong>persetujuan eksplisit</strong> kepada <strong>PT. Bani Ismail Indonesia</strong> untuk
+                  mengumpulkan, memverifikasi, dan memproses Data Pribadi umum maupun spesifik saya (termasuk NIK, foto
+                  biometrik, hasil psikotes, pemeriksaan kesehatan/fisik STAKES, kesamaptaan jasmani, sertifikasi/KTA,
+                  dan nomor rekening) untuk keperluan proses rekrutmen, penempatan kerja, dan administrasi ketenagakerjaan
+                  sesuai{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setShowPdpModal(true);
+                    }}
+                    className="font-extrabold text-[#9E6250] underline decoration-[#9E6250]/60 underline-offset-2 hover:text-[#3B261D]"
+                  >
+                    Ketentuan Pemrosesan Data Pribadi (UU No. 27 Tahun 2022)
+                  </button>
+                  .
+                </span>
+              </label>
+            </div>
+          )}
+
           <button
           type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#B87A68] to-[#9E6250] px-6 py-3 text-xs font-extrabold text-white shadow-md shadow-[#B87A68]/25 transition hover:brightness-105 disabled:opacity-50"
+          disabled={saving || (isPublicPortal && !pdpConsentAccepted)}
+          title={
+            isPublicPortal && !pdpConsentAccepted
+              ? 'Centang persetujuan pemrosesan Data Pribadi (UU PDP) terlebih dahulu'
+              : undefined
+          }
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#B87A68] to-[#9E6250] px-6 py-3 text-xs font-extrabold text-white shadow-md shadow-[#B87A68]/25 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Save className="h-4 w-4" />
           <span>
@@ -2115,6 +2177,147 @@ export default function CandidateProfileForm({
           data={cardPreviewData}
           onClose={() => setShowCardModal(false)}
         />
+      )}
+
+      {isPublicPortal && showPdpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[#B87A68]/35 bg-[#FDF8F3] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#B87A68]/20 bg-white px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FAF0E6] text-[#3B261D]">
+                  <ShieldCheck className="h-5 w-5 text-[#9E6250]" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#3B261D]">
+                    Pemberitahuan &amp; Persetujuan Pemrosesan Data Pribadi
+                  </h3>
+                  <p className="text-[11px] font-semibold text-[#7A5140]">
+                    PT. Bani Ismail Indonesia • UU No. 27 Tahun 2022 (UU PDP)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPdpModal(false)}
+                className="rounded-xl p-1.5 text-[#7A5140] transition hover:bg-[#FAF0E6] hover:text-[#3B261D]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto px-6 py-5 text-xs leading-relaxed text-[#3B261D]">
+              <div>
+                <p className="font-extrabold text-[#3B261D]">1. Pengendali Data Pribadi</p>
+                <p className="mt-1 text-[#5C3D30]">
+                  Pengendali Data Pribadi dalam sistem rekrutmen dan manajemen tenaga kerja ini adalah{' '}
+                  <strong>PT. Bani Ismail Indonesia</strong>, yang bertanggung jawab atas pengelolaan, penyimpanan, dan
+                  pengamanan seluruh data pelamar serta tenaga kerja.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-extrabold text-[#3B261D]">2. Jenis Data Pribadi yang Dikumpulkan</p>
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-[#5C3D30]">
+                  <li>
+                    <strong>Data Pribadi Bersifat Umum:</strong> Nama lengkap, tempat dan tanggal lahir, jenis kelamin,
+                    alamat domisili, nomor telepon/WhatsApp, alamat email, riwayat pendidikan, riwayat pekerjaan, serta
+                    data rekening bank untuk keperluan penggajian (<em>payroll</em>).
+                  </li>
+                  <li>
+                    <strong>Data Pribadi Bersifat Spesifik (Pasal 4 ayat (2) UU PDP):</strong> Nomor Induk Kependudukan
+                    (NIK/KTP), Kartu Keluarga (KK), foto wajah/biometrik, data dan catatan kesehatan (hasil pemeriksaan
+                    fisik/medis STAKES 1–4 dan tes kesamaptaan jasmani), hasil asesmen psikologi (psikotes), Surat
+                    Keterangan Catatan Kepolisian (SKCK), serta nomor registrasi dan kualifikasi KTA Satpam / lisensi
+                    profesi.
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <p className="font-extrabold text-[#3B261D]">3. Tujuan &amp; Dasar Pemrosesan Data</p>
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-[#5C3D30]">
+                  <li>Verifikasi identitas, keabsahan dokumen, dan latar belakang pelamar;</li>
+                  <li>
+                    Pelaksanaan evaluasi psikotes, kesamaptaan jasmani, pemeriksaan kesehatan kerja, serta pemetaan
+                    kompetensi dalam <em>Talent Pool</em>;
+                  </li>
+                  <li>
+                    Pengajuan profil kandidat (<em>plotting</em>) kepada pengguna jasa (klien) atau penempatan
+                    operasional cabang;
+                  </li>
+                  <li>
+                    Penerbitan Surat Tugas, Perjanjian Kerja Waktu Tertentu (PKWT), pendaftaran kepesertaan BPJS
+                    Kesehatan dan BPJS Ketenagakerjaan, serta administrasi penggajian;
+                  </li>
+                  <li>
+                    Pemenuhan kewajiban pelaporan ketenagakerjaan dan regulasi Kepolisian (khususnya bagi personel
+                    satuan pengamanan).
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <p className="font-extrabold text-[#3B261D]">4. Pembagian &amp; Pengungkapan Data kepada Pihak Ketiga</p>
+                <p className="mt-1 text-[#5C3D30]">
+                  Perusahaan tidak memperjualbelikan Data Pribadi Anda. Pengungkapan data hanya dilakukan secara terbatas
+                  kepada perusahaan pengguna jasa (klien) terkait penempatan Anda, instansi pemerintah/regulator yang
+                  berwenang (Kemnaker, BPJS Kesehatan, BPJS Ketenagakerjaan, dan Kepolisian RI), serta bank mitra
+                  penyalur gaji.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-extrabold text-[#3B261D]">5. Jangka Waktu Penyimpanan Data (Retensi)</p>
+                <p className="mt-1 text-[#5C3D30]">
+                  Bagi kandidat yang belum ditempatkan, Data Pribadi disimpan dalam basis data <em>Talent Pool</em>{' '}
+                  selama maksimal <strong>2 (dua) tahun</strong> sejak pembaruan terakhir, kecuali pelamar mengajukan
+                  penghapusan lebih awal. Bagi tenaga kerja yang terikat PKWT, data disimpan selama masa hubungan kerja
+                  dan dilanjutkan sesuai jangka waktu retensi dokumen ketenagakerjaan serta perpajakan yang diwajibkan
+                  hukum Indonesia.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-extrabold text-[#3B261D]">6. Hak Subjek Data Pribadi</p>
+                <p className="mt-1 text-[#5C3D30]">
+                  Sesuai Pasal 5 s/d Pasal 13 UU No. 27 Tahun 2022, Anda berhak memperoleh kejelasan tujuan pemrosesan,
+                  melengkapi atau memperbarui data melalui menu <strong>Edit / Update Data Diri</strong>, mendapatkan
+                  salinan data, serta menarik kembali persetujuan atau mengajukan penghapusan data apabila mengundurkan
+                  diri dan tidak sedang terikat kontrak kerja aktif.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-extrabold text-[#3B261D]">7. Pernyataan Kebenaran Data</p>
+                <p className="mt-1 text-[#5C3D30]">
+                  Pelamar menjamin bahwa seluruh data dan dokumen digital yang diserahkan adalah asli dan benar. Apabila
+                  ditemukan pemalsuan dokumen atau keterangan tidak benar, PT. Bani Ismail Indonesia berhak membatalkan
+                  proses seleksi maupun mengakhiri hubungan kerja sesuai ketentuan hukum yang berlaku.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-[#B87A68]/20 bg-white px-6 py-3.5">
+              <button
+                type="button"
+                onClick={() => setShowPdpModal(false)}
+                className="rounded-xl border border-stone-300 px-4 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPdpConsentAccepted(true);
+                  setShowPdpModal(false);
+                }}
+                className="rounded-xl bg-[#3B261D] px-5 py-2 text-xs font-extrabold text-[#E2A97E] hover:bg-[#523629]"
+              >
+                Saya Mengerti &amp; Setujui
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </form>
   );

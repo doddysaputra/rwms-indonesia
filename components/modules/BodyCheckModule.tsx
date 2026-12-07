@@ -760,7 +760,16 @@ export default function BodyCheckModule({
       setSuccessMsg(
         `Hasil Cek Fisik (${decision.badgeText} — ${decision.recommendation}) berhasil disimpan.`
       );
-      invalidateBodyCheckBadgeCache(); invalidateBodyCheckWarningCache(); if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
+      try {
+          await fetch('/api/portal/sync-progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ candidateId }),
+          });
+        } catch {
+          // abaikan error sinkronisasi latar belakang
+        }
+        invalidateBodyCheckBadgeCache(); invalidateBodyCheckWarningCache(); if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
       resetForm();
       await loadData();
     } finally {
@@ -774,7 +783,16 @@ export default function BodyCheckModule({
       setErrorMsg(error.message);
       return;
     }
-    invalidateBodyCheckBadgeCache(); invalidateBodyCheckWarningCache(); if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
+    try {
+          await fetch('/api/portal/sync-progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ candidateId }),
+          });
+        } catch {
+          // abaikan error sinkronisasi latar belakang
+        }
+        invalidateBodyCheckBadgeCache(); invalidateBodyCheckWarningCache(); if (typeof window !== 'undefined') { window.dispatchEvent(new Event('rwms:body-check-updated')); }
     setSuccessMsg('Data pemeriksaan fisik dihapus.');
     await loadData();
   };

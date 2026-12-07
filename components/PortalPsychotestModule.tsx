@@ -1589,37 +1589,78 @@ export default function PortalPsychotestModule({
           </div>
 
           <div className="flex flex-col gap-2 sm:min-w-[290px]">
-            {vacancySummaryRows.length > 0 ? (
-              <div>
-                <label className="block text-[11px] font-bold text-[#7A5140]">
-                  Lowongan / Posisi Acuan Psikotes:
-                </label>
-                <select
-                  value={selectedCodeForTest}
-                  onChange={(e) => {
-                    setSelectedCodeForTest(e.target.value);
-                    setManualJobFamily('');
-                    setAgreedIntegrity(false);
-                    setCameraError(null);
-                  }}
-                  className="mt-1 w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3 py-2 text-xs font-bold text-[#3B261D]"
-                >
-                  {vacancySummaryRows.map((row) => {
-                    const statusSuffix = row.cooldown?.isLocked
-                      ? ' [Sudah Selesai — Terkunci 3 Bulan]'
-                      : row.isGlobalDisqLocked
-                      ? ' [Terkunci Pelanggaran Integritas]'
-                      : ' [Belum Dikerjakan — Siap Tes]';
-                    return (
-                      <option key={row.vacancyCode} value={row.vacancyCode}>
-                        {row.vacancyCode} — {row.positionTitle}
-                        {statusSuffix}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-            ) : (
+            {vacancySummaryRows.length > 0 ? (() => {
+              const allVacanciesTestedOrLocked = vacancySummaryRows.every(
+                (r) =>
+                  Boolean(r.assessment) ||
+                  Boolean(r.cooldown?.isLocked) ||
+                  r.isGlobalDisqLocked
+              );
+              return (
+                <div>
+                  <label className="block text-[11px] font-bold text-[#7A5140]">
+                    Lowongan / Posisi Acuan Psikotes:
+                  </label>
+                  <select
+                    value={selectedCodeForTest}
+                    disabled={allVacanciesTestedOrLocked}
+                    onChange={(e) => {
+                      const nextCode = e.target.value;
+                      const targetRow = vacancySummaryRows.find(
+                        (r) => r.vacancyCode === nextCode
+                      );
+                      if (
+                        targetRow &&
+                        (Boolean(targetRow.assessment) ||
+                          Boolean(targetRow.cooldown?.isLocked) ||
+                          targetRow.isGlobalDisqLocked)
+                      ) {
+                        return;
+                      }
+                      setSelectedCodeForTest(nextCode);
+                      setManualJobFamily('');
+                      setAgreedIntegrity(false);
+                      setCameraError(null);
+                    }}
+                    className={
+                      allVacanciesTestedOrLocked
+                        ? 'mt-1 w-full cursor-not-allowed rounded-xl border border-stone-200 bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-400'
+                        : 'mt-1 w-full rounded-xl border border-[#B87A68]/35 bg-[#FDF8F3] px-3 py-2 text-xs font-bold text-[#3B261D]'
+                    }
+                  >
+                    {vacancySummaryRows.map((row) => {
+                      const isOptionDisabled =
+                        Boolean(row.assessment) ||
+                        Boolean(row.cooldown?.isLocked) ||
+                        row.isGlobalDisqLocked;
+                      const statusSuffix = row.cooldown?.isLocked
+                        ? ' [Sudah Selesai — Terkunci 3 Bulan]'
+                        : row.isGlobalDisqLocked
+                        ? ' [Terkunci Pelanggaran Integritas]'
+                        : ' [Belum Dikerjakan — Siap Tes]';
+                      return (
+                        <option
+                          key={row.vacancyCode}
+                          value={row.vacancyCode}
+                          disabled={isOptionDisabled}
+                          className={
+                            isOptionDisabled
+                              ? 'bg-stone-100 font-normal text-stone-400'
+                              : 'bg-white font-bold text-[#3B261D]'
+                          }
+                          style={{
+                            color: isOptionDisabled ? '#9CA3AF' : '#3B261D',
+                          }}
+                        >
+                          {row.vacancyCode} — {row.positionTitle}
+                          {statusSuffix}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              );
+            })() : (
               <div>
                 <label className="block text-[11px] font-bold text-[#7A5140]">
                   Pilih Rumpun Jabatan yang Dilamar:
