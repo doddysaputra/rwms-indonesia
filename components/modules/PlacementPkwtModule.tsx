@@ -2,6 +2,8 @@
 import BodyCheckStakesWarning, {
   BodyCheckTableNote,
   confirmStakesAction,
+  getLatestBodyCheckForCandidate,
+  invalidateBodyCheckWarningCache,
 } from '@/components/BodyCheckStakesWarning';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
@@ -316,6 +318,8 @@ export default function PlacementPkwtModule({
   const [placePositionTitle, setPlacePositionTitle] = useState('');
   const [placeStartDate, setPlaceStartDate] = useState('');
   const [placeEndDate, setPlaceEndDate] = useState('');
+  const [waiverApprover, setWaiverApprover] = useState('');
+  const [waiverReason, setWaiverReason] = useState('');
 
   // Form Penerbitan PKWT (terintegrasi Penempatan Kerja)
   const [selectedPlacementId, setSelectedPlacementId] = useState('');
@@ -766,6 +770,18 @@ export default function PlacementPkwtModule({
       return;
     }
 
+        const stakesRecForCandidate = getLatestBodyCheckForCandidate(placeCandidateId);
+    const needsStakesWaiver = Boolean(
+      stakesRecForCandidate && Number(stakesRecForCandidate.overall_stakes) >= 3
+    );
+
+    if (needsStakesWaiver && (!waiverApprover.trim() || !waiverReason.trim())) {
+      setErrorMsg(
+        `Kandidat ini memiliki hasil Cek Fisik STAKES ${stakesRecForCandidate?.overall_stakes}. Wajib mengisi Nama Pejabat Pemberi Persetujuan dan Justifikasi / Mitigasi K3 pada formulir Log Persetujuan Khusus sebelum menerbitkan Surat Tugas.`
+      );
+      return;
+    }
+
     if (!confirmStakesAction([placeCandidateId], 'penempatan kerja')) {
       return;
     }
@@ -839,6 +855,26 @@ export default function PlacementPkwtModule({
         setPkwtEndDate(data.end_date || placeEndDate || '');
       }
 
+            if (needsStakesWaiver && stakesRecForCandidate?.id) {
+        const todayIsoAudit = new Date().toISOString().slice(0, 10);
+        const stRef = data?.surat_tugas_number || '-';
+        const waiverTag = `[WAIVER K3: Disetujui ${waiverApprover.trim()} (${todayIsoAudit}) | ST: ${stRef} | Mitigasi: ${waiverReason.trim()}]`;
+        const prevNotes = String(stakesRecForCandidate.notes || '').trim();
+        const mergedNotes = prevNotes ? `${prevNotes} | ${waiverTag}` : waiverTag;
+
+        await supabase
+          .from('body_check_records')
+          .update({ notes: mergedNotes })
+          .eq('id', stakesRecForCandidate.id);
+
+        invalidateBodyCheckWarningCache();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('rwms:body-check-updated'));
+        }
+      }
+
+      setWaiverApprover('');
+      setWaiverReason('');
       setSelectedReservationId('');
       setSelectedJobOrderId('');
       setPlaceCandidateId('');
@@ -1645,11 +1681,56 @@ export default function PlacementPkwtModule({
                     </option>
                   ))}
               </select>
-              {placeCandidateId && (
-                <BodyCheckStakesWarning
-                  candidateIds={[placeCandidateId]}
-                  contextLabel="penempatan kerja"
-                />
+                            {placeCandidateId && (
+                <>
+                  <BodyCheckStakesWarning
+                    candidateIds={[placeCandidateId]}
+                    contextLabel="penempatan kerja"
+                  />
+                  {(() => {
+                    const stRec = getLatestBodyCheckForCandidate(placeCandidateId);
+                    if (!stRec || Number(stRec.overall_stakes) < 3) return null;
+                    return (
+                      <div className="mt-2.5 space-y-2.5 rounded-xl border-2 border-amber-400 bg-amber-50/90 p-3.5 text-xs">
+                        <div className="font-extrabold text-[#3B261D]">
+                          Log Persetujuan Khusus (STAKES {stRec.overall_stakes} Waiver — Wajib Diisi)
+                        </div>
+                        <p className="text-[11px] text-amber-950">
+                          Penempatan personel dengan STAKES {stRec.overall_stakes} wajib mencatat pejabat
+                          pemberi dispensasi dan mitigasi penugasan K3.
+                        </p>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-bold text-stone-800">
+                              Pejabat Pemberi Persetujuan *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={waiverApprover}
+                              onChange={(e) => setWaiverApprover(e.target.value)}
+                              placeholder="Contoh: Doddy Saputra (GM Operasional)"
+                              className="w-full rounded-lg border border-amber-400 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-[#3B261D] focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-bold text-stone-800">
+                              Justifikasi &amp; Mitigasi Penugasan K3 *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={waiverReason}
+                              onChange={(e) => setWaiverReason(e.target.value)}
+                              placeholder="Contoh: Pos jaga statis ringan, kontrol tensi bulanan"
+                              className="w-full rounded-lg border border-amber-400 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-[#3B261D] focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
               )}
             </div>
 

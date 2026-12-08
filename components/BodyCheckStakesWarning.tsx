@@ -6,6 +6,7 @@ import {
   AlertOctagon,
   AlertTriangle,
   CheckCircle2,
+  ShieldCheck,
   Stethoscope,
 } from 'lucide-react';
 
@@ -43,6 +44,14 @@ export function invalidateBodyCheckWarningCache(): void {
   latestByCandidateCache = {};
   cacheInitialized = false;
   warnCachedAtMs = 0;
+}
+
+export function getLatestBodyCheckForCandidate(
+  candidateId?: string | null
+): BodyCheckWarningRecord | undefined {
+  const clean = String(candidateId || '').trim();
+  if (!clean) return undefined;
+  return latestByCandidateCache[clean];
 }
 
 if (typeof window !== 'undefined') {
@@ -86,6 +95,7 @@ async function fetchLatestBodyCheckMap(
         }
         latestByCandidateCache = nextMap;
         cacheInitialized = true;
+        warnCachedAtMs = Date.now();
       }
       return latestByCandidateCache;
     } finally {
@@ -409,6 +419,10 @@ export function BodyCheckTableNote({
   }
 
   const isStakes4 = Number(rec.overall_stakes) >= 4;
+  const rawNotes = String(rec.notes || '');
+  const waiverMatch = rawNotes.match(/\[WAIVER K3:[^\]]+\]/i);
+  const waiverText = waiverMatch ? waiverMatch[0].replace(/^\[|\]$/g, '') : null;
+  const cleanExaminerNotes = rawNotes.replace(/\|?\s*\[WAIVER K3:[^\]]+\]/gi, '').trim();
 
   const handleOpenBodyCheck = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -446,8 +460,16 @@ export function BodyCheckTableNote({
       </span>
       <span className="mt-0.5 text-[10px] opacity-90">
         Cek Fisik {rec.exam_date}
-        {rec.notes ? `: "${rec.notes}"` : ` (${rec.bmi_category || '-'}, TD ${rec.systolic_mmhg ?? '-'}/${rec.diastolic_mmhg ?? '-'})`}
+        {cleanExaminerNotes
+          ? `: "${cleanExaminerNotes}"`
+          : ` (${rec.bmi_category || '-'}, TD ${rec.systolic_mmhg ?? '-'}/${rec.diastolic_mmhg ?? '-'})`}
       </span>
+      {waiverText && (
+        <span className="mt-1 inline-flex items-start gap-1 rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+          <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+          <span>{waiverText}</span>
+        </span>
+      )}
     </button>
   );
 }

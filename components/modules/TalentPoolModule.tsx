@@ -112,6 +112,80 @@ export default function TalentPoolModule({
     return Array.from(codeSet).sort((a, b) => a.localeCompare(b));
   })();
   // VACANCY_DROPDOWN_STATE_END
+  // LICENSE_RADAR_START
+  const [licenseFilter, setLicenseFilter] = useState<
+    'ALL' | 'RADAR_H60' | 'EXPIRED' | 'HAS_KTA' | 'HAS_SIM'
+  >('ALL');
+
+  const evaluateExpiryDays = (iso?: string | null): number | null => {
+    if (!iso) return null;
+    const clean = String(iso).slice(0, 10);
+    const parts = clean.split('-').map((n) => Number(n));
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    const expDate = new Date(parts[0], parts[1] - 1, parts[2]);
+    const now = new Date();
+    const todayOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.ceil((expDate.getTime() - todayOnly.getTime()) / 86400000);
+  };
+
+  const getCandidateLicenseRadar = (c: any) => {
+    const ktaNo = String(c?.kta_number || '').trim();
+    const ktaQual = String(c?.kta_qualification || '').trim();
+    const ktaExp = String(c?.kta_expiry || '').trim();
+    const ktaDays = evaluateExpiryDays(ktaExp);
+
+    const simType = String(c?.sim_type || '').trim().toUpperCase();
+    const simNo = String(c?.sim_number || '').trim();
+    const simExp = String(c?.sim_expiry || '').trim();
+    const simDays = evaluateExpiryDays(simExp);
+
+    const hasKta = Boolean(ktaNo || ktaExp || ktaQual);
+    const hasSim = Boolean(simType || simNo || simExp);
+
+    const ktaStatus: 'EXPIRED' | 'H60' | 'ACTIVE' | 'NONE' = !hasKta
+      ? 'NONE'
+      : ktaDays !== null && ktaDays < 0
+      ? 'EXPIRED'
+      : ktaDays !== null && ktaDays <= 60
+      ? 'H60'
+      : 'ACTIVE';
+
+    const simStatus: 'EXPIRED' | 'H60' | 'ACTIVE' | 'NONE' = !hasSim
+      ? 'NONE'
+      : simDays !== null && simDays < 0
+      ? 'EXPIRED'
+      : simDays !== null && simDays <= 60
+      ? 'H60'
+      : 'ACTIVE';
+
+    return {
+      hasKta,
+      hasSim,
+      ktaNo,
+      ktaQual,
+      ktaExp,
+      ktaDays,
+      ktaStatus,
+      simType,
+      simNo,
+      simExp,
+      simDays,
+      simStatus,
+    };
+  };
+
+  const licenseRadarStats = (Array.isArray(candidates) ? candidates : []).reduce(
+    (acc, c) => {
+      const r = getCandidateLicenseRadar(c);
+      if (r.hasKta) acc.withKta += 1;
+      if (r.hasSim) acc.withSim += 1;
+      if (r.ktaStatus === 'H60' || r.simStatus === 'H60') acc.radarH60 += 1;
+      if (r.ktaStatus === 'EXPIRED' || r.simStatus === 'EXPIRED') acc.expired += 1;
+      return acc;
+    },
+    { withKta: 0, withSim: 0, radarH60: 0, expired: 0 }
+  );
+  // LICENSE_RADAR_END
 
   // EXPORT_CSV_START
   const handleExportCsv = () => {
@@ -144,6 +218,11 @@ export default function TalentPoolModule({
       'No. Handphone',
       'Email',
       'Kode Lowongan',
+      'No. KTA Satpam',
+      'Kualifikasi KTA',
+      'Masa Berlaku KTA',
+      'Jenis & No. SIM',
+      'Masa Berlaku SIM',
       'Join Date',
       'Status',
     ];
@@ -170,6 +249,11 @@ export default function TalentPoolModule({
         escapeCsvCell(c?.phone || c?.whatsapp, true),
         escapeCsvCell(c?.email),
         escapeCsvCell(mergedCodes),
+        escapeCsvCell(c?.kta_number, true),
+        escapeCsvCell(c?.kta_qualification),
+        escapeCsvCell(c?.kta_expiry),
+        escapeCsvCell([c?.sim_type, c?.sim_number].filter(Boolean).join(' - '), true),
+        escapeCsvCell(c?.sim_expiry),
         escapeCsvCell(c?.join_date),
         escapeCsvCell(c?.status),
       ];
@@ -245,6 +329,23 @@ export default function TalentPoolModule({
   }, [loadData]);
 
   const filteredCandidates = candidates.filter((c) => {
+        // LICENSE_RADAR_FILTER_START
+    if (licenseFilter !== 'ALL') {
+      const _lr = getCandidateLicenseRadar(c);
+      if (licenseFilter === 'RADAR_H60' && _lr.ktaStatus !== 'H60' && _lr.simStatus !== 'H60') {
+        return false;
+      }
+      if (licenseFilter === 'EXPIRED' && _lr.ktaStatus !== 'EXPIRED' && _lr.simStatus !== 'EXPIRED') {
+        return false;
+      }
+      if (licenseFilter === 'HAS_KTA' && !_lr.hasKta) {
+        return false;
+      }
+      if (licenseFilter === 'HAS_SIM' && !_lr.hasSim) {
+        return false;
+      }
+    }
+    // LICENSE_RADAR_FILTER_END
     // VACANCY_DROPDOWN_FILTER_START
     if (vacancyFilter !== 'ALL') {
       const _dropCodes = Array.from(new Set([
@@ -457,7 +558,71 @@ export default function TalentPoolModule({
           />
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm">
+        <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 shadow-sm">
+        <span className="text-xs font-extrabold text-[#3B261D]">
+          Radar Masa Berlaku KTA Satpam &amp; SIM (H-60):
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+          <button
+            type="button"
+            onClick={() => setLicenseFilter('ALL')}
+            className={`rounded-lg px-2.5 py-1 transition ${
+              licenseFilter === 'ALL'
+                ? 'bg-[#3B261D] text-white'
+                : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            Semua Lisensi ({candidates.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setLicenseFilter('RADAR_H60')}
+            className={`rounded-lg px-2.5 py-1 transition ${
+              licenseFilter === 'RADAR_H60'
+                ? 'bg-amber-600 text-white'
+                : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+            }`}
+          >
+            Radar H-60 ({licenseRadarStats.radarH60})
+          </button>
+          <button
+            type="button"
+            onClick={() => setLicenseFilter('EXPIRED')}
+            className={`rounded-lg px-2.5 py-1 transition ${
+              licenseFilter === 'EXPIRED'
+                ? 'bg-red-600 text-white'
+                : 'border border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
+            }`}
+          >
+            Kedaluwarsa ({licenseRadarStats.expired})
+          </button>
+          <button
+            type="button"
+            onClick={() => setLicenseFilter('HAS_KTA')}
+            className={`rounded-lg px-2.5 py-1 transition ${
+              licenseFilter === 'HAS_KTA'
+                ? 'bg-sky-700 text-white'
+                : 'border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+            }`}
+          >
+            KTA Terdaftar ({licenseRadarStats.withKta})
+          </button>
+          <button
+            type="button"
+            onClick={() => setLicenseFilter('HAS_SIM')}
+            className={`rounded-lg px-2.5 py-1 transition ${
+              licenseFilter === 'HAS_SIM'
+                ? 'bg-indigo-700 text-white'
+                : 'border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+            }`}
+          >
+            SIM Terdaftar ({licenseRadarStats.withSim})
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm">
           <table className="min-w-full divide-y divide-stone-200 text-left text-sm">
             <thead className="bg-[#3B261D] text-xs uppercase text-stone-100">
               <tr>
@@ -511,7 +676,49 @@ export default function TalentPoolModule({
                       <td className="px-4 py-3 font-semibold text-stone-900">
                         <div className="flex items-center gap-2">
                                 <User className="h-4 w-4 text-[#B87A68]" />
-                          <span>{cand.full_name}<span className="mt-1 block"><span className="inline-flex flex-wrap gap-1"><BodyCheckStakesBadge candidateId={(cand as any).id} nik={(cand as any).nik} fullName={(cand as any).full_name} /><PsychotestBadge candidateId={(cand as any).id} nik={(cand as any).nik} email={(cand as any).email} fullName={(cand as any).full_name} /></span></span></span>
+                          <span>{cand.full_name}<span className="mt-1 block"><span className="inline-flex flex-wrap gap-1"><BodyCheckStakesBadge candidateId={(cand as any).id} nik={(cand as any).nik} fullName={(cand as any).full_name} /><PsychotestBadge candidateId={(cand as any).id} nik={(cand as any).nik} email={(cand as any).email} fullName={(cand as any).full_name} />{(() => {
+                                    const lr = getCandidateLicenseRadar(cand);
+                                    return (
+                                      <>
+                                        {lr.hasKta && (
+                                          <span
+                                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                              lr.ktaStatus === 'EXPIRED'
+                                                ? 'border border-red-300 bg-red-50 text-red-800'
+                                                : lr.ktaStatus === 'H60'
+                                                ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                                                : 'border border-sky-200 bg-sky-50 text-sky-800'
+                                            }`}
+                                          >
+                                            KTA {lr.ktaQual || 'Satpam'}
+                                            {lr.ktaDays !== null
+                                              ? lr.ktaDays < 0
+                                                ? ` • EXPIRED (${Math.abs(lr.ktaDays)}h)`
+                                                : ` • H-${lr.ktaDays}`
+                                              : ''}
+                                          </span>
+                                        )}
+                                        {lr.hasSim && (
+                                          <span
+                                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                              lr.simStatus === 'EXPIRED'
+                                                ? 'border border-red-300 bg-red-50 text-red-800'
+                                                : lr.simStatus === 'H60'
+                                                ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                                                : 'border border-indigo-200 bg-indigo-50 text-indigo-800'
+                                            }`}
+                                          >
+                                            SIM {lr.simType || 'Aktif'}
+                                            {lr.simDays !== null
+                                              ? lr.simDays < 0
+                                                ? ` • EXPIRED (${Math.abs(lr.simDays)}h)`
+                                                : ` • H-${lr.simDays}`
+                                              : ''}
+                                          </span>
+                                        )}
+                                      </>
+                                    );
+                                  })()}</span></span></span>
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-stone-700">
@@ -609,6 +816,7 @@ export default function TalentPoolModule({
               )}
             </tbody>
           </table>
+        </div>
         </div>
       )}
     </div>
