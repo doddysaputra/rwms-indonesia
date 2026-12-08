@@ -230,9 +230,10 @@ function PortalInnerContent() {
 
       // Single Active PKWT & Placement (hanya 1 penempatan aktif utama)
       const activePlacementsOnly = candidatePlacements.filter(
-        (p) => !['CANCELLED', 'TERMINATED', 'EXPIRED'].includes(String(p.status || '').toUpperCase())
+        (p) => !['CANCELLED', 'TERMINATED', 'EXPIRED', 'CLOSED_EXTENDED', 'CLOSED_MUTATION'].includes(String(p.status || '').toUpperCase())
       );
-      const primaryPkwt = candidatePkwts[0] || null;
+      const activePkwtsOnly = candidatePkwts.filter((k) => !['CANCELLED', 'TERMINATED', 'EXPIRED', 'CLOSED_EXTENDED', 'CLOSED_MUTATION'].includes(String(k.status || 'ACTIVE').toUpperCase()));
+      const primaryPkwt = activePkwtsOnly[0] || null;
       const primaryPlacement =
         (primaryPkwt?.placement_id
           ? activePlacementsOnly.find((pl) => String(pl.id) === String(primaryPkwt.placement_id))

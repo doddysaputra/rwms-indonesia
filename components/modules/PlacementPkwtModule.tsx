@@ -1,5 +1,8 @@
 'use client';
-import BodyCheckStakesWarning, { BodyCheckTableNote, confirmStakesAction } from '@/components/BodyCheckStakesWarning';
+import BodyCheckStakesWarning, {
+  BodyCheckTableNote,
+  confirmStakesAction,
+} from '@/components/BodyCheckStakesWarning';
 import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -9,15 +12,20 @@ import IndonesianDatePicker, {
 } from '@/components/ui/IndonesianDatePicker';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRightLeft,
   Building2,
   CheckCircle2,
+  Clock,
   Edit3,
   FileSignature,
   Layers,
   Link2,
+  LogOut,
   Mail,
   Plus,
   Printer,
+  RefreshCw,
   Save,
   Search,
   Trash2,
@@ -34,6 +42,8 @@ interface CandidateOption {
   domicile_city?: string | null;
   email?: string | null;
   branch_id?: string | null;
+  status?: string | null;
+  readiness_status?: string | null;
 }
 
 interface ClientUserOption {
@@ -139,6 +149,7 @@ interface PkwtRecord {
   start_date?: string | null;
   end_date?: string | null;
   issued_date?: string | null;
+  status?: string | null;
   candidates?: {
     id: string;
     nip: string | null;
@@ -173,6 +184,85 @@ interface PkwtRecord {
   } | null;
 }
 
+type LifecycleCategory =
+  | 'ACTIVE'
+  | 'EXPIRING_SOON'
+  | 'EXPIRING_CRITICAL'
+  | 'OVERDUE'
+  | 'CLOSED';
+
+interface ContractLifecycleInfo {
+  category: LifecycleCategory;
+  isClosed: boolean;
+  rawStatus: string;
+  daysRemaining: number | null;
+  badgeLabel: string;
+  badgeClass: string;
+}
+
+const CLOSED_CONTRACT_STATUSES = new Set([
+  'CLOSED_EXTENDED',
+  'CLOSED_MUTATION',
+  'EXPIRED',
+  'TERMINATED',
+  'CANCELLED',
+]);
+
+function parseIsoDateOnly(iso?: string | null): Date | null {
+  if (!iso) return null;
+  const clean = String(iso).slice(0, 10);
+  const parts = clean.split('-').map((p) => Number(p));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+function addDaysIso(iso?: string | null, days = 1): string {
+  const base = parseIsoDateOnly(iso) || new Date();
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+  const y = next.getFullYear();
+  const m = String(next.getMonth() + 1).padStart(2, '0');
+  const d = String(next.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getClosedStatusLabel(status: string): string {
+  switch (status) {
+    case 'CLOSED_EXTENDED':
+      return 'DIPERPANJANG (ADDENDUM)';
+    case 'CLOSED_MUTATION':
+      return 'MUTASI SITE / PENEMPATAN';
+    case 'EXPIRED':
+      return 'HABIS KONTRAK';
+    case 'TERMINATED':
+      return 'TERMINASI / BERHENTI';
+    case 'CANCELLED':
+      return 'DIBATALKAN';
+    default:
+      return 'NONAKTIF / SELESAI';
+  }
+}
+
+function computeTenureSummary(
+  startDate?: string | null,
+  endDate?: string | null
+): { totalDays: number; months: number; remDays: number; compensationRatioText: string } | null {
+  const start = parseIsoDateOnly(startDate);
+  const end = parseIsoDateOnly(endDate) || new Date();
+  if (!start) return null;
+  const diffMs = end.getTime() - start.getTime();
+  if (diffMs < 0) return null;
+  const totalDays = Math.floor(diffMs / 86400000) + 1;
+  const months = Math.floor(totalDays / 30);
+  const remDays = totalDays % 30;
+  const effectiveMonths = Math.max(1, Math.round((totalDays / 30) * 10) / 10);
+  return {
+    totalDays,
+    months,
+    remDays,
+    compensationRatioText: `${effectiveMonths} / 12 × 1 Bulan Upah`,
+  };
+}
+
 interface PlacementPkwtModuleProps {
   userRole?: string;
   userBranchId?: string | null;
@@ -183,6 +273,18 @@ interface PlacementPkwtModuleProps {
 function broadcastDashboardSync() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('rwms:data-updated'));
+  }
+}
+
+async function triggerPortalSyncAll() {
+  try {
+    await fetch('/api/portal/sync-progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ syncAll: true }),
+    });
+  } catch {
+    // Abaikan jika offline
   }
 }
 
@@ -234,6 +336,31 @@ export default function PlacementPkwtModule({
   const [updatingPkwt, setUpdatingPkwt] = useState(false);
   const [deletingPkwtId, setDeletingPkwtId] = useState<string | null>(null);
 
+  // Modal Perpanjangan (Addendum) / Mutasi Site
+  const [renewTarget, setRenewTarget] = useState<PkwtRecord | null>(null);
+  const [renewMode, setRenewMode] = useState<'EXTEND' | 'MUTATION'>('EXTEND');
+  const [renewIsInternal, setRenewIsInternal] = useState(false);
+  const [renewClientUserId, setRenewClientUserId] = useState('');
+  const [renewClientSiteId, setRenewClientSiteId] = useState('');
+  const [renewBranchId, setRenewBranchId] = useState('');
+  const [renewPositionTitle, setRenewPositionTitle] = useState('');
+  const [renewStartDate, setRenewStartDate] = useState('');
+  const [renewEndDate, setRenewEndDate] = useState('');
+  const [savingRenew, setSavingRenew] = useState(false);
+
+  // Modal Offboarding / Penyelesaian Kontrak
+  const [offboardTarget, setOffboardTarget] = useState<PkwtRecord | null>(null);
+  const [offboardReason, setOffboardReason] = useState<
+    'EXPIRED' | 'RESIGN' | 'BLACKLIST'
+  >('EXPIRED');
+  const [offboardDate, setOffboardDate] = useState('');
+  const [offboardNotes, setOffboardNotes] = useState('');
+  const [savingOffboard, setSavingOffboard] = useState(false);
+
+  // Filter Radar & Pencarian
+  const [lifecycleFilter, setLifecycleFilter] = useState<
+    'ALL' | 'ACTIVE_ONLY' | 'RADAR_H30' | 'OVERDUE' | 'CLOSED'
+  >('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [previewDoc, setPreviewDoc] = useState<PkwtRecord | null>(null);
 
@@ -280,7 +407,9 @@ export default function PlacementPkwtModule({
     try {
       let candQuery = supabase
         .from('candidates')
-        .select('id, nip, full_name, nik, ktp_number, domicile_city, email, branch_id')
+        .select(
+          'id, nip, full_name, nik, ktp_number, domicile_city, email, branch_id, status, readiness_status'
+        )
         .order('full_name', { ascending: true });
       if (userBranchId) {
         candQuery = candQuery.eq('branch_id', userBranchId);
@@ -426,6 +555,114 @@ export default function PlacementPkwtModule({
     loadData();
   }, [loadData]);
 
+  const getContractLifecycle = useCallback(
+    (row: PkwtRecord): ContractLifecycleInfo => {
+      const linkedPl = row.placement_id
+        ? placements.find((p) => p.id === row.placement_id)
+        : undefined;
+      const effectiveStatus = String(
+        row.status || linkedPl?.status || 'ACTIVE'
+      )
+        .trim()
+        .toUpperCase();
+
+      if (CLOSED_CONTRACT_STATUSES.has(effectiveStatus)) {
+        return {
+          category: 'CLOSED',
+          isClosed: true,
+          rawStatus: effectiveStatus,
+          daysRemaining: null,
+          badgeLabel: getClosedStatusLabel(effectiveStatus),
+          badgeClass:
+            'border border-stone-300 bg-stone-100 text-stone-700',
+        };
+      }
+
+      const endObj = parseIsoDateOnly(row.end_date);
+      if (!endObj) {
+        return {
+          category: 'ACTIVE',
+          isClosed: false,
+          rawStatus: effectiveStatus,
+          daysRemaining: null,
+          badgeLabel: 'AKTIF • BERJALAN',
+          badgeClass:
+            'border border-emerald-300 bg-emerald-50 text-emerald-800',
+        };
+      }
+
+      const now = new Date();
+      const todayOnly = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+      );
+      const daysRemaining = Math.ceil(
+        (endObj.getTime() - todayOnly.getTime()) / 86400000
+      );
+
+      if (daysRemaining < 0) {
+        return {
+          category: 'OVERDUE',
+          isClosed: false,
+          rawStatus: effectiveStatus,
+          daysRemaining,
+          badgeLabel: `LEWAT END DATE (${Math.abs(daysRemaining)} HARI)`,
+          badgeClass: 'border border-red-300 bg-red-50 text-red-800',
+        };
+      }
+
+      if (daysRemaining <= 14) {
+        return {
+          category: 'EXPIRING_CRITICAL',
+          isClosed: false,
+          rawStatus: effectiveStatus,
+          daysRemaining,
+          badgeLabel:
+            daysRemaining === 0
+              ? 'BERAKHIR HARI INI'
+              : `KRITIS H-${daysRemaining} • SEGERA HABIS`,
+          badgeClass: 'border border-red-300 bg-red-50 text-red-800',
+        };
+      }
+
+      if (daysRemaining <= 30) {
+        return {
+          category: 'EXPIRING_SOON',
+          isClosed: false,
+          rawStatus: effectiveStatus,
+          daysRemaining,
+          badgeLabel: `RADAR H-${daysRemaining} • AKAN BERAKHIR`,
+          badgeClass: 'border border-amber-300 bg-amber-50 text-amber-900',
+        };
+      }
+
+      return {
+        category: 'ACTIVE',
+        isClosed: false,
+        rawStatus: effectiveStatus,
+        daysRemaining,
+        badgeLabel: `AKTIF • SISA ${daysRemaining} HARI`,
+        badgeClass:
+          'border border-emerald-300 bg-emerald-50 text-emerald-800',
+      };
+    },
+    [placements]
+  );
+
+  const isPkwtActive = useCallback(
+    (row: PkwtRecord): boolean => !getContractLifecycle(row).isClosed,
+    [getContractLifecycle]
+  );
+
+  const isPlacementActive = useCallback(
+    (pl: PlacementRecord): boolean => {
+      const st = String(pl.status || 'ACTIVE').trim().toUpperCase();
+      return !CLOSED_CONTRACT_STATUSES.has(st);
+    },
+    []
+  );
+
   const getResolvedBranchName = useCallback(
     (row: PkwtRecord): string => {
       if (row.branches?.name) return row.branches.name;
@@ -510,13 +747,32 @@ export default function PlacementPkwtModule({
       return;
     }
 
+    // Validasi Single Active Surat Tugas & PKWT
+    const existingActivePl = placements.find(
+      (pl) => pl.candidate_id === placeCandidateId && isPlacementActive(pl)
+    );
+    const existingActivePkwt = pkwtList.find(
+      (pk) => pk.candidate_id === placeCandidateId && isPkwtActive(pk)
+    );
+
+    if (existingActivePl || existingActivePkwt) {
+      const refDoc =
+        existingActivePkwt?.pkwt_number ||
+        existingActivePl?.surat_tugas_number ||
+        'Aktif';
+      setErrorMsg(
+        `Penempatan ditolak: Tenaga kerja ini masih memiliki Surat Tugas / PKWT aktif (${refDoc}). Gunakan tombol "Perpanjang / Mutasi" atau "Selesai / Offboard" pada kontrak aktifnya terlebih dahulu.`
+      );
+      return;
+    }
+
     if (!confirmStakesAction([placeCandidateId], 'penempatan kerja')) {
       return;
     }
 
     setSavingPlacement(true);
     try {
-      const insertPayload: Record<string, any> = {
+      const insertPayload: Record<string, unknown> = {
         candidate_id: placeCandidateId,
         client_user_id: isInternalPlacement ? null : placeUserId,
         client_site_id: isInternalPlacement ? null : placeSiteId,
@@ -554,6 +810,27 @@ export default function PlacementPkwtModule({
           .from('job_order_reservations')
           .update({ status: 'DEPLOYED' })
           .eq('id', selectedReservationId);
+
+        await supabase
+          .from('job_order_reservations')
+          .update({
+            status: 'CLOSED_DEPLOYED',
+            notes:
+              'Otomatis dinonaktifkan: kandidat telah aktif penempatan kerja pada jalur lain.',
+          })
+          .eq('candidate_id', placeCandidateId)
+          .neq('id', selectedReservationId)
+          .in('status', ['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED']);
+      } else {
+        await supabase
+          .from('job_order_reservations')
+          .update({
+            status: 'CLOSED_DEPLOYED',
+            notes:
+              'Otomatis dinonaktifkan: kandidat telah aktif penempatan kerja pada jalur lain.',
+          })
+          .eq('candidate_id', placeCandidateId)
+          .in('status', ['RESERVED', 'INTERVIEW_CLIENT', 'APPROVED']);
       }
 
       if (data?.id) {
@@ -578,6 +855,7 @@ export default function PlacementPkwtModule({
           data?.surat_tugas_number || '-'
         }. Data penempatan sudah otomatis dipilih pada Form 2 (Penerbitan Kontrak PKWT) di sebelah kanan!`
       );
+      await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
     } finally {
@@ -607,6 +885,16 @@ export default function PlacementPkwtModule({
     const placement = placements.find((p) => p.id === selectedPlacementId);
     if (!placement) {
       setErrorMsg('Data Penempatan Kerja tidak ditemukan.');
+      return;
+    }
+
+    const existingActivePkwt = pkwtList.find(
+      (pk) => pk.candidate_id === placement.candidate_id && isPkwtActive(pk)
+    );
+    if (existingActivePkwt) {
+      setErrorMsg(
+        `Penerbitan PKWT ditolak: Tenaga kerja ini sudah memiliki kontrak PKWT aktif (${existingActivePkwt.pkwt_number}). Satu kandidat hanya diperbolehkan memiliki 1 PKWT aktif.`
+      );
       return;
     }
 
@@ -649,10 +937,264 @@ export default function PlacementPkwtModule({
       setSuccessMsg(
         `PKWT berhasil diterbitkan dengan Nomor: ${data?.pkwt_number || '-'}.`
       );
+      await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
     } finally {
       setSavingPkwt(false);
+    }
+  };
+
+  // ============================================================================
+  // PRIORITAS #1A: PERPANJANGAN (ADDENDUM) / MUTASI SITE 1-KLIK
+  // ============================================================================
+  const handleOpenRenewOrMutate = (
+    row: PkwtRecord,
+    defaultMode: 'EXTEND' | 'MUTATION' = 'EXTEND'
+  ) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const isInternal = !row.client_user_id;
+    const candObj = candidates.find((c) => c.id === row.candidate_id);
+    const linkedPl = row.placement_id
+      ? placements.find((p) => p.id === row.placement_id)
+      : undefined;
+
+    setRenewTarget(row);
+    setRenewMode(defaultMode);
+    setRenewIsInternal(isInternal);
+    setRenewClientUserId(row.client_user_id || '');
+    setRenewClientSiteId(row.client_site_id || '');
+    setRenewBranchId(
+      row.branch_id ||
+        linkedPl?.branch_id ||
+        row.candidates?.branch_id ||
+        candObj?.branch_id ||
+        ''
+    );
+    setRenewPositionTitle(
+      row.position_title || row.job_orders?.position_title || ''
+    );
+    const suggestedStart = row.end_date
+      ? addDaysIso(row.end_date, 1)
+      : new Date().toISOString().slice(0, 10);
+    setRenewStartDate(suggestedStart);
+    setRenewEndDate('');
+  };
+
+  const handleSaveRenewOrMutate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renewTarget) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!renewStartDate) {
+      setErrorMsg('Start Date kontrak baru wajib diisi.');
+      return;
+    }
+
+    if (renewIsInternal) {
+      if (!renewBranchId) {
+        setErrorMsg(
+          'Cabang Operasional wajib dipilih untuk skema Stok Internal Cabang.'
+        );
+        return;
+      }
+    } else if (!renewClientUserId || !renewClientSiteId) {
+      setErrorMsg('User Klien dan Site User wajib diisi untuk penempatan klien.');
+      return;
+    }
+
+    setSavingRenew(true);
+    try {
+      const closedStatus =
+        renewMode === 'EXTEND' ? 'CLOSED_EXTENDED' : 'CLOSED_MUTATION';
+      const oldCloseDate = renewTarget.end_date || addDaysIso(renewStartDate, -1);
+
+      // 1. Tutup penempatan lama
+      if (renewTarget.placement_id) {
+        await supabase
+          .from('placements')
+          .update({
+            status: closedStatus,
+            end_date: oldCloseDate,
+          })
+          .eq('id', renewTarget.placement_id);
+      }
+
+      // 2. Jika tabel pkwt_contracts memiliki kolom status, tandai kontrak lama selesai
+      if ('status' in renewTarget) {
+        await supabase
+          .from('pkwt_contracts')
+          .update({
+            status: closedStatus,
+            end_date: oldCloseDate,
+          })
+          .eq('id', renewTarget.id);
+      }
+
+      // 3. Terbitkan penempatan baru (auto-generate Surat Tugas baru)
+      const { data: newPl, error: plErr } = await supabase
+        .from('placements')
+        .insert({
+          candidate_id: renewTarget.candidate_id,
+          client_user_id: renewIsInternal ? null : renewClientUserId,
+          client_site_id: renewIsInternal ? null : renewClientSiteId,
+          branch_id: renewBranchId || null,
+          job_order_id: renewMode === 'EXTEND' ? renewTarget.job_order_id || null : null,
+          reservation_id: null,
+          position_title: renewPositionTitle.trim() || null,
+          start_date: renewStartDate,
+          end_date: renewEndDate || null,
+          status: 'ACTIVE',
+        })
+        .select('*')
+        .single();
+
+      if (plErr || !newPl) {
+        setErrorMsg(plErr?.message || 'Gagal menerbitkan Surat Tugas baru.');
+        return;
+      }
+
+      // 4. Terbitkan kontrak PKWT baru (auto-generate Nomor PKWT baru)
+      const { data: newPkwt, error: pkErr } = await supabase
+        .from('pkwt_contracts')
+        .insert({
+          placement_id: newPl.id,
+          candidate_id: renewTarget.candidate_id,
+          client_user_id: renewIsInternal ? null : renewClientUserId,
+          client_site_id: renewIsInternal ? null : renewClientSiteId,
+          branch_id: renewBranchId || null,
+          job_order_id: renewMode === 'EXTEND' ? renewTarget.job_order_id || null : null,
+          reservation_id: null,
+          position_title: renewPositionTitle.trim() || null,
+          surat_tugas_number: newPl.surat_tugas_number || null,
+          start_date: renewStartDate,
+          end_date: renewEndDate || null,
+        })
+        .select('*')
+        .single();
+
+      if (pkErr) {
+        setErrorMsg(pkErr.message);
+        return;
+      }
+
+      // 5. Pastikan status kandidat tetap AKTIF & DEPLOYED serta cabang terupdate
+      await supabase
+        .from('candidates')
+        .update({
+          status: 'AKTIF',
+          readiness_status: 'DEPLOYED',
+          ...(renewBranchId ? { branch_id: renewBranchId } : {}),
+        })
+        .eq('id', renewTarget.candidate_id);
+
+      const actionLabel =
+        renewMode === 'EXTEND' ? 'Perpanjangan (Addendum)' : 'Mutasi Site';
+      setRenewTarget(null);
+      setSuccessMsg(
+        `${actionLabel} berhasil! Kontrak lama ${renewTarget.pkwt_number} ditutup (${getClosedStatusLabel(
+          closedStatus
+        )}), dan terbit PKWT baru ${newPkwt?.pkwt_number || '-'} / Surat Tugas ${
+          newPl?.surat_tugas_number || '-'
+        }.`
+      );
+      await triggerPortalSyncAll();
+      broadcastDashboardSync();
+      await loadData();
+    } finally {
+      setSavingRenew(false);
+    }
+  };
+
+  // ============================================================================
+  // PRIORITAS #1B: OFFBOARDING / PENYELESAIAN KONTRAK
+  // ============================================================================
+  const handleOpenOffboard = (row: PkwtRecord) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setOffboardTarget(row);
+    setOffboardReason('EXPIRED');
+    setOffboardDate(
+      row.end_date || new Date().toISOString().slice(0, 10)
+    );
+    setOffboardNotes('');
+  };
+
+  const handleSaveOffboard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!offboardTarget) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!offboardDate) {
+      setErrorMsg('Tanggal efektif berakhirnya kontrak wajib diisi.');
+      return;
+    }
+
+    setSavingOffboard(true);
+    try {
+      const closedStatus =
+        offboardReason === 'EXPIRED' ? 'EXPIRED' : 'TERMINATED';
+
+      if (offboardTarget.placement_id) {
+        await supabase
+          .from('placements')
+          .update({
+            status: closedStatus,
+            end_date: offboardDate,
+          })
+          .eq('id', offboardTarget.placement_id);
+      }
+
+      if ('status' in offboardTarget) {
+        await supabase
+          .from('pkwt_contracts')
+          .update({
+            status: closedStatus,
+            end_date: offboardDate,
+          })
+          .eq('id', offboardTarget.id);
+      }
+
+      if (offboardTarget.reservation_id) {
+        await supabase
+          .from('job_order_reservations')
+          .update({
+            status: 'COMPLETED',
+            notes: offboardNotes.trim() || `Kontrak selesai (${closedStatus})`,
+          })
+          .eq('id', offboardTarget.reservation_id);
+      }
+
+      if (offboardTarget.candidate_id) {
+        const nextCandPatch =
+          offboardReason === 'BLACKLIST'
+            ? { status: 'REJECTED', readiness_status: 'TERMINATED' }
+            : { status: 'AKTIF', readiness_status: 'READY' };
+
+        await supabase
+          .from('candidates')
+          .update(nextCandPatch)
+          .eq('id', offboardTarget.candidate_id);
+      }
+
+      const candName = offboardTarget.candidates?.full_name || 'Tenaga Kerja';
+      const oldPkwtNo = offboardTarget.pkwt_number;
+      setOffboardTarget(null);
+      setSuccessMsg(
+        offboardReason === 'BLACKLIST'
+          ? `Kontrak ${oldPkwtNo} (${candName}) diakhiri dengan status TERMINASI / BLACKLIST dan akun dikunci dari penempatan ulang.`
+          : `Kontrak ${oldPkwtNo} (${candName}) telah diselesaikan (${getClosedStatusLabel(
+              closedStatus
+            )}). Personel otomatis kembali berstatus READY di Talent Pool.`
+      );
+      await triggerPortalSyncAll();
+      broadcastDashboardSync();
+      await loadData();
+    } finally {
+      setSavingOffboard(false);
     }
   };
 
@@ -698,7 +1240,9 @@ export default function PlacementPkwtModule({
 
     if (editIsInternal) {
       if (!editBranchId) {
-        setErrorMsg('Pilih Cabang Operasional untuk penempatan Stok Internal Cabang.');
+        setErrorMsg(
+          'Pilih Cabang Operasional untuk penempatan Stok Internal Cabang.'
+        );
         return;
       }
     } else if (!editClientUserId || !editClientSiteId) {
@@ -754,6 +1298,7 @@ export default function PlacementPkwtModule({
       const savedNo = editPkwtNumber.trim();
       setEditingPkwt(null);
       setSuccessMsg(`Kontrak PKWT ${savedNo} & Surat Tugas berhasil diperbarui.`);
+      await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
     } finally {
@@ -784,7 +1329,6 @@ export default function PlacementPkwtModule({
         return;
       }
 
-      // Hapus penempatan kerja terkait jika tidak dipakai oleh kontrak PKWT lain
       if (row.placement_id) {
         const { data: siblingPkwt } = await supabase
           .from('pkwt_contracts')
@@ -796,7 +1340,6 @@ export default function PlacementPkwtModule({
         }
       }
 
-      // Kembalikan status reservasi jika terkait
       if (row.reservation_id) {
         await supabase
           .from('job_order_reservations')
@@ -805,7 +1348,6 @@ export default function PlacementPkwtModule({
           .eq('status', 'DEPLOYED');
       }
 
-      // Periksa sisa kontrak/penempatan aktif milik kandidat untuk menyinkronkan status Talent Pool & Ringkasan
       if (row.candidate_id) {
         const [{ data: remPkwt }, { data: remPl }, { data: activeResv }] =
           await Promise.all([
@@ -841,6 +1383,7 @@ export default function PlacementPkwtModule({
       setSuccessMsg(
         `Kontrak PKWT ${row.pkwt_number} berhasil dihapus dan status tenaga kerja serta Ringkasan telah diperbarui.`
       );
+      await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
     } finally {
@@ -922,13 +1465,52 @@ export default function PlacementPkwtModule({
     ? clientSites.filter((s) => s.client_user_id === editClientUserId)
     : clientSites;
 
+  const renewFilteredSitesByUser = renewClientUserId
+    ? clientSites.filter((s) => s.client_user_id === renewClientUserId)
+    : clientSites;
+
   const eligibleReservationsForPkwt = reservations.filter((r) =>
     ['APPROVED', 'RESERVED', 'INTERVIEW_CLIENT'].includes(
       String(r.status || '').toUpperCase()
     )
   );
 
+  // Statistik Radar Kontrak
+  const radarStats = pkwtList.reduce(
+    (acc, item) => {
+      const lc = getContractLifecycle(item);
+      if (lc.isClosed) {
+        acc.closed += 1;
+      } else {
+        acc.active += 1;
+        if (
+          lc.category === 'EXPIRING_SOON' ||
+          lc.category === 'EXPIRING_CRITICAL'
+        ) {
+          acc.radarH30 += 1;
+        }
+        if (lc.category === 'OVERDUE') {
+          acc.overdue += 1;
+        }
+      }
+      return acc;
+    },
+    { active: 0, radarH30: 0, overdue: 0, closed: 0 }
+  );
+
   const filteredPkwt = pkwtList.filter((item) => {
+    const lc = getContractLifecycle(item);
+    if (lifecycleFilter === 'ACTIVE_ONLY' && lc.isClosed) return false;
+    if (
+      lifecycleFilter === 'RADAR_H30' &&
+      lc.category !== 'EXPIRING_SOON' &&
+      lc.category !== 'EXPIRING_CRITICAL'
+    ) {
+      return false;
+    }
+    if (lifecycleFilter === 'OVERDUE' && lc.category !== 'OVERDUE') return false;
+    if (lifecycleFilter === 'CLOSED' && !lc.isClosed) return false;
+
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     const resolvedBranch = getResolvedBranchName(item).toLowerCase();
@@ -943,6 +1525,10 @@ export default function PlacementPkwtModule({
       (item.position_title || '').toLowerCase().includes(q)
     );
   });
+
+  const offboardTenure = offboardTarget
+    ? computeTenureSummary(offboardTarget.start_date, offboardDate)
+    : null;
 
   return (
     <div className="space-y-6">
@@ -1042,11 +1628,22 @@ export default function PlacementPkwtModule({
                 className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
               >
                 <option value="">-- Pilih Tenaga Kerja --</option>
-                {candidates.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nip ? `${c.nip} - ${c.full_name}` : c.full_name}
-                  </option>
-                ))}
+                {candidates
+                  .filter(
+                    (c) =>
+                      String(c.status || '').toUpperCase() !== 'REJECTED' &&
+                      !placements.some(
+                        (pl) => pl.candidate_id === c.id && isPlacementActive(pl)
+                      ) &&
+                      !pkwtList.some(
+                        (pk) => pk.candidate_id === c.id && isPkwtActive(pk)
+                      )
+                  )
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nip ? `${c.nip} - ${c.full_name}` : c.full_name}
+                    </option>
+                  ))}
               </select>
               {placeCandidateId && (
                 <BodyCheckStakesWarning
@@ -1199,22 +1796,34 @@ export default function PlacementPkwtModule({
                 className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
               >
                 <option value="">-- Pilih Penempatan Kerja --</option>
-                {placements.map((pl) => {
-                  const plBranch =
-                    pl.branches?.name ||
-                    branches.find((b) => b.id === pl.branch_id)?.name ||
-                    'Cabang';
-                  return (
-                    <option key={pl.id} value={pl.id}>
-                      {pl.candidates?.nip || '-'} • {pl.candidates?.full_name || '-'} →{' '}
-                      {pl.client_users?.user_name
-                        ? `${pl.client_users.user_name} (${pl.client_sites?.site_name || '-'})`
-                        : `Stok Internal ${plBranch}${
-                            pl.position_title ? ` (${pl.position_title})` : ''
-                          }`}
-                    </option>
-                  );
-                })}
+                {placements
+                  .filter(
+                    (pl) =>
+                      isPlacementActive(pl) &&
+                      !pkwtList.some(
+                        (k) =>
+                          isPkwtActive(k) &&
+                          (k.placement_id === pl.id ||
+                            k.candidate_id === pl.candidate_id)
+                      )
+                  )
+                  .map((pl) => {
+                    const plBranch =
+                      pl.branches?.name ||
+                      branches.find((b) => b.id === pl.branch_id)?.name ||
+                      'Cabang';
+                    return (
+                      <option key={pl.id} value={pl.id}>
+                        {pl.candidates?.nip || '-'} •{' '}
+                        {pl.candidates?.full_name || '-'} →{' '}
+                        {pl.client_users?.user_name
+                          ? `${pl.client_users.user_name} (${pl.client_sites?.site_name || '-'})`
+                          : `Stok Internal ${plBranch}${
+                              pl.position_title ? ` (${pl.position_title})` : ''
+                            }`}
+                      </option>
+                    );
+                  })}
               </select>
             </div>
 
@@ -1266,10 +1875,10 @@ export default function PlacementPkwtModule({
         </form>
       </div>
 
-      {/* Tabel PKWT & Surat Tugas Terintegrasi (Full CRUD) */}
+      {/* Tabel PKWT & Surat Tugas + Radar Siklus Kontrak H-30 */}
       <div className="rounded-xl border border-stone-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-[#3B261D]">
               Daftar Kontrak PKWT &amp; Surat Tugas PT. Bani Ismail Indonesia
             </h3>
@@ -1277,15 +1886,78 @@ export default function PlacementPkwtModule({
               {filteredPkwt.length} Kontrak
             </span>
           </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari No. PKWT / ST / NIP / User / Site..."
-              className="w-72 rounded-lg border border-stone-300 py-1.5 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
-            />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setLifecycleFilter('ALL')}
+                className={`rounded-lg px-2.5 py-1.5 transition ${
+                  lifecycleFilter === 'ALL'
+                    ? 'bg-[#3B261D] text-white'
+                    : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                Semua ({pkwtList.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLifecycleFilter('ACTIVE_ONLY')}
+                className={`rounded-lg px-2.5 py-1.5 transition ${
+                  lifecycleFilter === 'ACTIVE_ONLY'
+                    ? 'bg-emerald-700 text-white'
+                    : 'border border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                Aktif ({radarStats.active})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLifecycleFilter('RADAR_H30')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  lifecycleFilter === 'RADAR_H30'
+                    ? 'bg-amber-600 text-white'
+                    : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                <Clock className="h-3 w-3" />
+                <span>Radar H-30 ({radarStats.radarH30})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLifecycleFilter('OVERDUE')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  lifecycleFilter === 'OVERDUE'
+                    ? 'bg-red-600 text-white'
+                    : 'border border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
+                }`}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                <span>Lewat End Date ({radarStats.overdue})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLifecycleFilter('CLOSED')}
+                className={`rounded-lg px-2.5 py-1.5 transition ${
+                  lifecycleFilter === 'CLOSED'
+                    ? 'bg-stone-700 text-white'
+                    : 'border border-stone-300 bg-stone-100 text-stone-700 hover:bg-stone-200'
+                }`}
+              >
+                Riwayat / Selesai ({radarStats.closed})
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari No. PKWT / ST / NIP / User / Site..."
+                className="w-64 rounded-lg border border-stone-300 py-1.5 pl-9 pr-3 text-sm text-stone-900 focus:border-[#B87A68] focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 
@@ -1293,12 +1965,12 @@ export default function PlacementPkwtModule({
           <table className="min-w-full divide-y divide-stone-200 text-left text-sm">
             <thead className="bg-[#3B261D] text-xs uppercase text-stone-100">
               <tr>
-                <th className="px-4 py-3">Nomor PKWT</th>
+                <th className="px-4 py-3">Nomor PKWT &amp; Siklus</th>
                 <th className="px-4 py-3">Nomor Surat Tugas</th>
                 <th className="px-4 py-3">NIP &amp; Tenaga Kerja</th>
                 <th className="px-4 py-3">User &amp; Site / Skema Penempatan</th>
                 <th className="px-4 py-3">Periode PKWT</th>
-                <th className="px-4 py-3 text-right">Dokumen &amp; Aksi CRUD</th>
+                <th className="px-4 py-3 text-right">Siklus &amp; Aksi CRUD</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
@@ -1311,143 +1983,542 @@ export default function PlacementPkwtModule({
               ) : filteredPkwt.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-stone-500">
-                    Belum ada kontrak PKWT diterbitkan.
+                    Tidak ada kontrak PKWT yang sesuai dengan filter saat ini.
                   </td>
                 </tr>
               ) : (
-                filteredPkwt.map((row) => (
-                  <tr key={row.id} className="hover:bg-stone-50">
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#3B261D]">
-                      {row.pkwt_number}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-stone-700">
-                      {row.surat_tugas_number || '-'}
-                      <div className="mt-1">
-                        <BodyCheckStakesBadge
+                filteredPkwt.map((row) => {
+                  const lifecycle = getContractLifecycle(row);
+                  return (
+                    <tr
+                      key={row.id}
+                      className={
+                        lifecycle.isClosed
+                          ? 'bg-stone-50/75 opacity-80 hover:bg-stone-100/70'
+                          : 'hover:bg-stone-50'
+                      }
+                    >
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <div className="font-mono text-xs font-bold text-[#3B261D]">
+                          {row.pkwt_number}
+                        </div>
+                        <span
+                          className={`mt-1 inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-extrabold ${lifecycle.badgeClass}`}
+                        >
+                          {lifecycle.badgeLabel}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-stone-700">
+                        {row.surat_tugas_number || '-'}
+                        <div className="mt-1">
+                          <BodyCheckStakesBadge
+                            candidateId={row.candidate_id || row.candidates?.id}
+                            nip={row.candidates?.nip}
+                            nik={row.candidates?.nik}
+                            fullName={row.candidates?.full_name}
+                          />
+                        </div>
+                        <BodyCheckTableNote
                           candidateId={row.candidate_id || row.candidates?.id}
                           nip={row.candidates?.nip}
                           nik={row.candidates?.nik}
                           fullName={row.candidates?.full_name}
                         />
-                      </div>
-                      <BodyCheckTableNote
-                        candidateId={row.candidate_id || row.candidates?.id}
-                        nip={row.candidates?.nip}
-                        nik={row.candidates?.nik}
-                        fullName={row.candidates?.full_name}
-                      />
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-mono text-xs font-bold text-[#3B261D]">
-                        {onNavigateToModule ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNavigateToModule('talent-pool', row.candidate_id)
-                            }
-                            className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
-                          >
-                            {row.candidates?.nip || '-'}
-                          </button>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-mono text-xs font-bold text-[#3B261D]">
+                          {onNavigateToModule ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigateToModule('talent-pool', row.candidate_id)
+                              }
+                              className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                            >
+                              {row.candidates?.nip || '-'}
+                            </button>
+                          ) : (
+                            row.candidates?.nip || '-'
+                          )}
+                        </div>
+                        <div className="font-semibold text-stone-900">
+                          {row.candidates?.full_name || '-'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {row.client_user_id && row.client_users?.user_name ? (
+                          <>
+                            <div className="font-bold text-[#3B261D]">
+                              {onNavigateToModule ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onNavigateToModule(
+                                      'client-users',
+                                      row.client_user_id!
+                                    )
+                                  }
+                                  className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                                >
+                                  {row.client_users.user_code} -{' '}
+                                  {row.client_users.user_name}
+                                </button>
+                              ) : (
+                                `${row.client_users.user_code} - ${row.client_users.user_name}`
+                              )}
+                            </div>
+                            <div className="text-stone-600">
+                              {getResolvedLocationText(row, ' • ')}
+                            </div>
+                          </>
                         ) : (
-                          row.candidates?.nip || '-'
+                          <>
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-bold text-amber-800">
+                              <Building2 className="h-3 w-3" />
+                              Kebutuhan Stok Internal Cabang
+                            </span>
+                            <div className="mt-1 font-medium text-stone-700">
+                              {getResolvedLocationText(row, ' • ')}
+                            </div>
+                          </>
                         )}
-                      </div>
-                      <div className="font-semibold text-stone-900">
-                        {row.candidates?.full_name || '-'}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      {row.client_user_id && row.client_users?.user_name ? (
-                        <>
-                          <div className="font-bold text-[#3B261D]">
-                            {onNavigateToModule ? (
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-800">
+                        {formatTanggalIndonesia(row.start_date)} s/d{' '}
+                        {formatTanggalIndonesia(row.end_date)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {!lifecycle.isClosed && (
+                            <>
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onNavigateToModule(
-                                    'client-users',
-                                    row.client_user_id!
-                                  )
+                                  handleOpenRenewOrMutate(row, 'EXTEND')
                                 }
-                                className="underline decoration-[#B87A68] underline-offset-2 hover:text-[#B87A68]"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-600 hover:text-white"
+                                title="Perpanjang Kontrak (Addendum) atau Mutasi Site"
                               >
-                                {row.client_users.user_code} -{' '}
-                                {row.client_users.user_name}
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                <span>Perpanjang / Mutasi</span>
                               </button>
-                            ) : (
-                              `${row.client_users.user_code} - ${row.client_users.user_name}`
-                            )}
-                          </div>
-                          <div className="text-stone-600">
-                            {getResolvedLocationText(row, ' • ')}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-bold text-amber-800">
-                            <Building2 className="h-3 w-3" />
-                            Kebutuhan Stok Internal Cabang
-                          </span>
-                          <div className="mt-1 font-medium text-stone-700">
-                            {getResolvedLocationText(row, ' • ')}
-                          </div>
-                        </>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-800">
-                      {formatTanggalIndonesia(row.start_date)} s/d{' '}
-                      {formatTanggalIndonesia(row.end_date)}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSendSuratTugasEmail(row)}
-                          disabled={sendingEmailId === row.id}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#B87A68] bg-amber-50/70 px-2.5 py-1.5 text-xs font-semibold text-[#3B261D] transition hover:bg-[#B87A68] hover:text-white disabled:opacity-50"
-                          title="Kirim Surat Tugas & PKWT via Email"
-                        >
-                          <Mail className="h-3.5 w-3.5" />
-                          <span>{sendingEmailId === row.id ? 'Mengirim...' : 'Kirim Email'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewDoc(row)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#523629]"
-                          title="Pratinjau & Cetak PKWT"
-                        >
-                          <Printer className="h-3.5 w-3.5 text-[#E2A97E]" />
-                          <span>Pratinjau Cetak</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditPkwt(row)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-[#3B261D] hover:bg-stone-100"
-                          title="Edit Data PKWT & Surat Tugas"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePkwt(row)}
-                          disabled={deletingPkwtId === row.id}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-600 hover:text-white disabled:opacity-50"
-                          title="Hapus Kontrak PKWT & Surat Tugas"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>{deletingPkwtId === row.id ? 'Menghapus...' : 'Hapus'}</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                              <button
+                                type="button"
+                                onClick={() => handleOpenOffboard(row)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-600 hover:text-white"
+                                title="Selesaikan Kontrak / Offboarding Personel"
+                              >
+                                <LogOut className="h-3.5 w-3.5" />
+                                <span>Selesai / Offboard</span>
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleSendSuratTugasEmail(row)}
+                            disabled={sendingEmailId === row.id}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#B87A68] bg-amber-50/70 px-2.5 py-1.5 text-xs font-semibold text-[#3B261D] transition hover:bg-[#B87A68] hover:text-white disabled:opacity-50"
+                            title="Kirim Surat Tugas & PKWT via Email"
+                          >
+                            <Mail className="h-3.5 w-3.5" />
+                            <span>
+                              {sendingEmailId === row.id
+                                ? 'Mengirim...'
+                                : 'Kirim Email'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDoc(row)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#3B261D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#523629]"
+                            title="Pratinjau & Cetak PKWT"
+                          >
+                            <Printer className="h-3.5 w-3.5 text-[#E2A97E]" />
+                            <span>Pratinjau Cetak</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditPkwt(row)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-[#3B261D] hover:bg-stone-100"
+                            title="Edit Data PKWT & Surat Tugas"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePkwt(row)}
+                            disabled={deletingPkwtId === row.id}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-600 hover:text-white disabled:opacity-50"
+                            title="Hapus Kontrak PKWT & Surat Tugas"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>
+                              {deletingPkwtId === row.id
+                                ? 'Menghapus...'
+                                : 'Hapus'}
+                            </span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Modal 1-Klik Perpanjangan (Addendum) / Mutasi Site */}
+      {renewTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleSaveRenewOrMutate}
+            className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <ArrowRightLeft className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#3B261D]">
+                    Perpanjangan Kontrak (Addendum) / Mutasi Site
+                  </h3>
+                  <p className="text-xs text-stone-600">
+                    Personel: <strong>{renewTarget.candidates?.nip || '-'}</strong> —{' '}
+                    <strong>{renewTarget.candidates?.full_name || '-'}</strong> (PKWT
+                    Lama: <span className="font-mono">{renewTarget.pkwt_number}</span>)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenewTarget(null)}
+                className="rounded-lg border border-stone-300 p-1.5 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950">
+              Sistem akan otomatis menutup kontrak lama (
+              <strong>{renewTarget.pkwt_number}</strong>) dan menerbitkan{' '}
+              <strong>Nomor Surat Tugas &amp; Nomor PKWT baru</strong> sehingga
+              aturan <em>1 PKWT Aktif</em> tetap terjaga.
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 text-xs sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block font-bold text-stone-700">
+                  Jenis Tindak Lanjut Kontrak *
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setRenewMode('EXTEND')}
+                    className={`rounded-xl border px-3 py-2.5 text-left font-bold transition ${
+                      renewMode === 'EXTEND'
+                        ? 'border-[#3B261D] bg-[#FAF0E6] text-[#3B261D]'
+                        : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                    }`}
+                  >
+                    1. Perpanjangan Kontrak (Addendum)
+                    <span className="mt-0.5 block text-[11px] font-normal text-stone-500">
+                      Memperpanjang masa kerja di penempatan yang sama
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRenewMode('MUTATION')}
+                    className={`rounded-xl border px-3 py-2.5 text-left font-bold transition ${
+                      renewMode === 'MUTATION'
+                        ? 'border-[#3B261D] bg-[#FAF0E6] text-[#3B261D]'
+                        : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                    }`}
+                  >
+                    2. Mutasi Site / Pindah Penempatan
+                    <span className="mt-0.5 block text-[11px] font-normal text-stone-500">
+                      Memindahkan personel ke User/Site atau Cabang lain
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 font-bold text-[#3B261D]">
+                  <input
+                    type="checkbox"
+                    checked={renewIsInternal}
+                    onChange={(e) => {
+                      setRenewIsInternal(e.target.checked);
+                      if (e.target.checked) {
+                        setRenewClientUserId('');
+                        setRenewClientSiteId('');
+                      }
+                    }}
+                    className="h-3.5 w-3.5 accent-amber-600"
+                  />
+                  <span>Skema Kebutuhan Stok Internal Cabang (Non-User Klien)</span>
+                </label>
+              </div>
+
+              {renewIsInternal ? (
+                <>
+                  <div>
+                    <label className="mb-1 block font-bold text-stone-700">
+                      Cabang Operasional *
+                    </label>
+                    <select
+                      required
+                      value={renewBranchId}
+                      onChange={(e) => setRenewBranchId(e.target.value)}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-stone-900 focus:border-[#B87A68] focus:outline-none"
+                    >
+                      <option value="">-- Pilih Cabang Operasional --</option>
+                      {branches.map((br) => (
+                        <option key={br.id} value={br.id}>
+                          {br.code ? `[${br.code}] ${br.name}` : br.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block font-bold text-stone-700">
+                      Jabatan / Posisi Penugasan
+                    </label>
+                    <input
+                      type="text"
+                      value={renewPositionTitle}
+                      onChange={(e) => setRenewPositionTitle(e.target.value)}
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-stone-900 focus:border-[#B87A68] focus:outline-none"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="mb-1 block font-bold text-stone-700">
+                      User Klien *
+                    </label>
+                    <select
+                      required
+                      value={renewClientUserId}
+                      onChange={(e) => {
+                        setRenewClientUserId(e.target.value);
+                        setRenewClientSiteId('');
+                      }}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-stone-900 focus:border-[#B87A68] focus:outline-none"
+                    >
+                      <option value="">-- Pilih User Klien --</option>
+                      {clientUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.user_code} - {u.user_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block font-bold text-stone-700">
+                      Site User *
+                    </label>
+                    <select
+                      required
+                      value={renewClientSiteId}
+                      onChange={(e) => setRenewClientSiteId(e.target.value)}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-stone-900 focus:border-[#B87A68] focus:outline-none"
+                    >
+                      <option value="">-- Pilih Site User --</option>
+                      {renewFilteredSitesByUser.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.site_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">
+                  Start Date Kontrak Baru *
+                </label>
+                <IndonesianDatePicker
+                  value={renewStartDate}
+                  onChange={setRenewStartDate}
+                  placeholder="Pilih Start Date Baru"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">
+                  End Date Kontrak Baru
+                </label>
+                <IndonesianDatePicker
+                  value={renewEndDate}
+                  onChange={setRenewEndDate}
+                  placeholder="Pilih End Date Baru"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-stone-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setRenewTarget(null)}
+                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingRenew}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>
+                  {savingRenew
+                    ? 'Memproses...'
+                    : renewMode === 'EXTEND'
+                    ? 'Terbitkan Perpanjangan PKWT'
+                    : 'Simpan Mutasi & Terbitkan PKWT'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Offboarding / Penyelesaian Kontrak */}
+      {offboardTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleSaveOffboard}
+            className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+                  <LogOut className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#3B261D]">
+                    Penyelesaian Kontrak / Offboarding Personel
+                  </h3>
+                  <p className="text-xs text-stone-600">
+                    {offboardTarget.candidates?.nip || '-'} —{' '}
+                    <strong>{offboardTarget.candidates?.full_name || '-'}</strong> (
+                    <span className="font-mono">{offboardTarget.pkwt_number}</span>)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOffboardTarget(null)}
+                className="rounded-lg border border-stone-300 p-1.5 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs">
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">
+                  Alasan Penyelesaian Kontrak *
+                </label>
+                <select
+                  value={offboardReason}
+                  onChange={(e) =>
+                    setOffboardReason(
+                      e.target.value as 'EXPIRED' | 'RESIGN' | 'BLACKLIST'
+                    )
+                  }
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-stone-900 focus:border-[#B87A68] focus:outline-none"
+                >
+                  <option value="EXPIRED">
+                    Habis Kontrak Normal (EXPIRED) → Kembalikan READY ke Talent Pool
+                  </option>
+                  <option value="RESIGN">
+                    Mengundurkan Diri / Resign Baik-Baik → Kembalikan READY ke Talent Pool
+                  </option>
+                  <option value="BLACKLIST">
+                    Terminasi Pelanggaran / Blacklist → Nonaktifkan Akun Permanen
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">
+                  Tanggal Efektif Berakhir Kontrak *
+                </label>
+                <IndonesianDatePicker
+                  value={offboardDate}
+                  onChange={setOffboardDate}
+                  placeholder="Pilih Tanggal Berakhir"
+                />
+              </div>
+
+              {offboardTenure && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-amber-950">
+                  <p className="font-extrabold">
+                    Referensi Masa Kerja &amp; Uang Kompensasi PKWT (PP No. 35/2021):
+                  </p>
+                  <p className="mt-1">
+                    Masa Kerja Aktual:{' '}
+                    <strong>
+                      {offboardTenure.months} Bulan {offboardTenure.remDays} Hari
+                    </strong>{' '}
+                    ({offboardTenure.totalDays} hari kalender) • Formula Kompensasi:{' '}
+                    <strong>{offboardTenure.compensationRatioText}</strong>
+                  </p>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">
+                  Catatan HR / Berita Acara Offboarding
+                </label>
+                <textarea
+                  rows={2}
+                  value={offboardNotes}
+                  onChange={(e) => setOffboardNotes(e.target.value)}
+                  placeholder="Contoh: Kontrak selesai dengan baik, serah terima inventaris lengkap."
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-stone-900 focus:border-[#B87A68] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-stone-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setOffboardTarget(null)}
+                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingOffboard}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+                  offboardReason === 'BLACKLIST'
+                    ? 'bg-red-700 hover:bg-red-800'
+                    : 'bg-[#3B261D] hover:bg-[#523629]'
+                }`}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>
+                  {savingOffboard
+                    ? 'Memproses...'
+                    : 'Selesaikan Kontrak & Perbarui Status'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Modal Edit Kontrak PKWT & Surat Tugas */}
       {editingPkwt && (
@@ -1727,7 +2798,9 @@ export default function PlacementPkwtModule({
                       NIK KTP
                     </td>
                     <td className="px-3 py-2 font-mono">
-                      {previewDoc.candidates?.nik || previewDoc.candidates?.ktp_number || '-'}
+                      {previewDoc.candidates?.nik ||
+                        previewDoc.candidates?.ktp_number ||
+                        '-'}
                     </td>
                   </tr>
                   <tr className="border-b border-stone-200">
@@ -1768,7 +2841,9 @@ export default function PlacementPkwtModule({
                   PT. BANI ISMAIL INDONESIA
                 </p>
                 <div className="h-16" />
-                <p className="font-bold underline">Manajemen Operasional &amp; HR</p>
+                <p className="font-bold underline">
+                  Manajemen Operasional &amp; HR
+                </p>
               </div>
               <div>
                 <p className="font-semibold">PIHAK KEDUA,</p>

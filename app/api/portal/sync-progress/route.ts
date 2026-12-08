@@ -290,9 +290,10 @@ async function syncSingleCandidate(
 
   // Aturan Single Active Employment: Ambil 1 kontrak PKWT / Penempatan aktif utama
   const activePlacements = placements.filter(
-    (p) => !['CANCELLED', 'TERMINATED', 'EXPIRED'].includes(String(p.status || '').toUpperCase())
+    (p) => !['CANCELLED', 'TERMINATED', 'EXPIRED', 'CLOSED_EXTENDED', 'CLOSED_MUTATION'].includes(String(p.status || '').toUpperCase())
   );
-  const primaryPkwt = pkwtContracts[0] || null;
+  const activePkwtsOnly = pkwtContracts.filter((k) => !['CANCELLED', 'TERMINATED', 'EXPIRED', 'CLOSED_EXTENDED', 'CLOSED_MUTATION'].includes(String(k.status || 'ACTIVE').toUpperCase()));
+  const primaryPkwt = activePkwtsOnly[0] || null;
   const primaryPlacement =
     (primaryPkwt?.placement_id
       ? activePlacements.find((pl) => String(pl.id) === String(primaryPkwt.placement_id))
