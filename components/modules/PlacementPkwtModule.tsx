@@ -9,6 +9,7 @@ import BodyCheckStakesBadge from '@/components/BodyCheckStakesBadge';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { AuditLogEntry, recordAuditLog } from '@/lib/auditTrail';
 import IndonesianDatePicker, {
   formatTanggalIndonesia,
 } from '@/components/ui/IndonesianDatePicker';
@@ -30,6 +31,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   X,
@@ -360,6 +362,25 @@ export default function PlacementPkwtModule({
   const [offboardDate, setOffboardDate] = useState('');
   const [offboardNotes, setOffboardNotes] = useState('');
   const [savingOffboard, setSavingOffboard] = useState(false);
+
+  // Modal Audit Trail Log
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [auditTableMissing, setAuditTableMissing] = useState(false);
+
+  const handleOpenAuditLogs = async () => {
+    setShowAuditModal(true);
+    setLoadingAudit(true);
+    try {
+      const res = await fetch('/api/audit-trail?module=PKWT_PLACEMENT');
+      const json = await res.json();
+      setAuditTableMissing(Boolean(json?.tableMissing));
+      setAuditLogs(Array.isArray(json?.logs) ? json.logs : []);
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
 
   // Filter Radar & Pencarian
   const [lifecycleFilter, setLifecycleFilter] = useState<
@@ -891,6 +912,33 @@ export default function PlacementPkwtModule({
           data?.surat_tugas_number || '-'
         }. Data penempatan sudah otomatis dipilih pada Form 2 (Penerbitan Kontrak PKWT) di sebelah kanan!`
       );
+      const candInfo = candidates.find((c) => c.id === placeCandidateId);
+      const candLabel = candInfo
+        ? `${candInfo.nip || '-'} - ${candInfo.full_name}`
+        : placeCandidateId;
+
+      if (needsStakesWaiver && stakesRecForCandidate) {
+        await recordAuditLog({
+          module: 'PKWT_PLACEMENT',
+          action: 'STAKES_WAIVER_APPROVED',
+          entityType: 'body_check_records',
+          entityId: stakesRecForCandidate.id,
+          referenceNumber: data?.surat_tugas_number || '-',
+          targetName: candLabel,
+          details: `Dispensasi STAKES ${stakesRecForCandidate.overall_stakes} disetujui oleh ${waiverApprover.trim()} | Mitigasi: ${waiverReason.trim()}`,
+        });
+      }
+
+      await recordAuditLog({
+        module: 'PKWT_PLACEMENT',
+        action: 'ISSUE_PLACEMENT',
+        entityType: 'placements',
+        entityId: data?.id || null,
+        referenceNumber: data?.surat_tugas_number || '-',
+        targetName: candLabel,
+        details: `Penempatan kerja aktif (${isInternalPlacement ? 'Stok Internal Cabang' : 'Penempatan Klien'}) periode ${placeStartDate} s/d ${placeEndDate || 'Selesai'}`,
+      });
+
       await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
@@ -973,6 +1021,16 @@ export default function PlacementPkwtModule({
       setSuccessMsg(
         `PKWT berhasil diterbitkan dengan Nomor: ${data?.pkwt_number || '-'}.`
       );
+      await recordAuditLog({
+        module: 'PKWT_PLACEMENT',
+        action: 'ISSUE_PKWT',
+        entityType: 'pkwt_contracts',
+        entityId: data?.id || null,
+        referenceNumber: data?.pkwt_number || '-',
+        targetName: `${placement.candidates?.nip || '-'} - ${placement.candidates?.full_name || '-'}`,
+        details: `Terbit PKWT baru (ST: ${placement.surat_tugas_number || '-'}) periode ${pkwtStartDate || placement.start_date || '-'} s/d ${pkwtEndDate || placement.end_date || 'Selesai'}`,
+      });
+
       await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
@@ -1136,6 +1194,16 @@ export default function PlacementPkwtModule({
           newPl?.surat_tugas_number || '-'
         }.`
       );
+      await recordAuditLog({
+        module: 'PKWT_PLACEMENT',
+        action: renewMode === 'EXTEND' ? 'RENEW_PKWT' : 'MUTATE_PKWT',
+        entityType: 'pkwt_contracts',
+        entityId: newPkwt?.id || null,
+        referenceNumber: `${renewTarget.pkwt_number} -> ${newPkwt?.pkwt_number || '-'}`,
+        targetName: `${renewTarget.candidates?.nip || '-'} - ${renewTarget.candidates?.full_name || '-'}`,
+        details: `${actionLabel}: Kontrak lama ditutup (${closedStatus}), terbit ST baru ${newPl?.surat_tugas_number || '-'} periode ${renewStartDate} s/d ${renewEndDate || 'Selesai'}`,
+      });
+
       await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
@@ -1226,6 +1294,16 @@ export default function PlacementPkwtModule({
               closedStatus
             )}). Personel otomatis kembali berstatus READY di Talent Pool.`
       );
+      await recordAuditLog({
+        module: 'PKWT_PLACEMENT',
+        action: 'OFFBOARD_PKWT',
+        entityType: 'pkwt_contracts',
+        entityId: offboardTarget.id,
+        referenceNumber: oldPkwtNo,
+        targetName: `${offboardTarget.candidates?.nip || '-'} - ${candName}`,
+        details: `Offboarding (${offboardReason}) efektif ${offboardDate}${offboardNotes.trim() ? ` | Catatan: ${offboardNotes.trim()}` : ''}`,
+      });
+
       await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
@@ -1334,6 +1412,16 @@ export default function PlacementPkwtModule({
       const savedNo = editPkwtNumber.trim();
       setEditingPkwt(null);
       setSuccessMsg(`Kontrak PKWT ${savedNo} & Surat Tugas berhasil diperbarui.`);
+      await recordAuditLog({
+        module: 'PKWT_PLACEMENT',
+        action: 'EDIT_PKWT',
+        entityType: 'pkwt_contracts',
+        entityId: editingPkwt.id,
+        referenceNumber: savedNo,
+        targetName: `${editingPkwt.candidates?.nip || '-'} - ${editingPkwt.candidates?.full_name || '-'}`,
+        details: `Pembaruan data PKWT & Surat Tugas (${editSuratTugasNumber.trim() || '-'})`,
+      });
+
       await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
@@ -1419,6 +1507,16 @@ export default function PlacementPkwtModule({
       setSuccessMsg(
         `Kontrak PKWT ${row.pkwt_number} berhasil dihapus dan status tenaga kerja serta Ringkasan telah diperbarui.`
       );
+      await recordAuditLog({
+        module: 'PKWT_PLACEMENT',
+        action: 'DELETE_PKWT',
+        entityType: 'pkwt_contracts',
+        entityId: row.id,
+        referenceNumber: row.pkwt_number,
+        targetName: `${row.candidates?.nip || '-'} - ${row.candidates?.full_name || '-'}`,
+        details: `Penghapusan kontrak PKWT & Surat Tugas (${row.surat_tugas_number || '-'})`,
+      });
+
       await triggerPortalSyncAll();
       broadcastDashboardSync();
       await loadData();
@@ -1966,6 +2064,14 @@ export default function PlacementPkwtModule({
             <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-[#3B261D]">
               {filteredPkwt.length} Kontrak
             </span>
+            <button
+              type="button"
+              onClick={handleOpenAuditLogs}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B261D]/30 bg-[#FAF0E6] px-2.5 py-1 text-xs font-bold text-[#3B261D] transition hover:bg-[#3B261D] hover:text-white"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Log Audit Aktivitas</span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2934,6 +3040,124 @@ export default function PlacementPkwtModule({
                   {previewDoc.candidates?.full_name || '-'}
                 </p>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Audit Trail Log Aktivitas */}
+      {showAuditModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FAF0E6] text-[#3B261D]">
+                  <ShieldCheck className="h-5 w-5 text-[#9E6250]" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#3B261D]">
+                    Audit Trail Log — Penempatan, PKWT &amp; Persetujuan K3
+                  </h3>
+                  <p className="text-xs text-stone-600">
+                    Rekam jejak otomatis siapa melakukan perubahan apa dan kapan
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuditModal(false)}
+                className="rounded-lg border border-stone-300 p-1.5 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 text-xs">
+              {auditTableMissing && (
+                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+                  <p className="font-extrabold">
+                    Tabel database <code>system_audit_logs</code> belum diaktifkan di Supabase.
+                  </p>
+                  <p className="mt-1">
+                    Jalankan perintah SQL berikut pada <strong>Supabase SQL Editor</strong> agar seluruh
+                    riwayat audit tersimpan permanen:
+                  </p>
+                  <pre className="mt-2 overflow-x-auto rounded-lg bg-stone-900 p-3 font-mono text-[11px] text-emerald-300">
+{`CREATE TABLE IF NOT EXISTS public.system_audit_logs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  actor_id uuid NULL,
+  actor_email text NOT NULL,
+  actor_name text NULL,
+  actor_role text NULL,
+  module text NOT NULL,
+  action text NOT NULL,
+  entity_type text NULL,
+  entity_id text NULL,
+  reference_number text NULL,
+  target_name text NULL,
+  details text NULL
+);`}
+                  </pre>
+                </div>
+              )}
+
+              {loadingAudit ? (
+                <div className="py-10 text-center text-stone-500">
+                  Memuat riwayat audit aktivitas...
+                </div>
+              ) : auditLogs.length === 0 ? (
+                <div className="py-10 text-center text-stone-500">
+                  Belum ada catatan audit tercatat. Setiap penerbitan, perpanjangan, mutasi,
+                  offboarding, dan persetujuan STAKES akan otomatis muncul di sini.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-stone-200">
+                  <table className="min-w-full divide-y divide-stone-200 text-left">
+                    <thead className="bg-[#3B261D] text-[11px] uppercase text-stone-100">
+                      <tr>
+                        <th className="px-3.5 py-2.5">Waktu</th>
+                        <th className="px-3.5 py-2.5">Aktor / Staf</th>
+                        <th className="px-3.5 py-2.5">Aksi</th>
+                        <th className="px-3.5 py-2.5">Referensi &amp; Personel</th>
+                        <th className="px-3.5 py-2.5">Detail Aktivitas</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {auditLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-stone-50">
+                          <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[11px] text-stone-600">
+                            {new Date(log.created_at).toLocaleString('id-ID')}
+                          </td>
+                          <td className="px-3.5 py-2.5">
+                            <div className="font-bold text-[#3B261D]">
+                              {log.actor_name || log.actor_email}
+                            </div>
+                            <div className="text-[10px] font-semibold text-stone-500">
+                              {log.actor_role || 'STAFF'}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-2.5">
+                            <span className="rounded-md border border-stone-300 bg-stone-100 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#3B261D]">
+                              {log.action}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5">
+                            <div className="font-mono text-[11px] font-bold text-[#3B261D]">
+                              {log.reference_number || '-'}
+                            </div>
+                            <div className="text-[11px] text-stone-700">
+                              {log.target_name || '-'}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-[11px] text-stone-700">
+                            {log.details || '-'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         </div>

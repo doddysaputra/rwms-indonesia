@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Loader2,
+  Lock,
   X,
 } from 'lucide-react';
 
@@ -54,6 +55,7 @@ export default function ApplicantDocumentsViewer({
   const [loading, setLoading] = useState<boolean>(true);
   const [downloadingAll, setDownloadingAll] = useState<boolean>(false);
   const [previewDoc, setPreviewDoc] = useState<UploadedDocFile | null>(null);
+  const [openingPreviewKey, setOpeningPreviewKey] = useState<string | null>(null);
 
   const normalizedRole = String(userRole || 'RECRUITER').trim().toUpperCase();
   const hasRecruiterOrHigherAccess =
@@ -172,9 +174,41 @@ export default function ApplicantDocumentsViewer({
     }
   }
 
-  const triggerDownload = async (item: UploadedDocFile) => {
+  const resolveSignedDocUrl = async (item: UploadedDocFile): Promise<string> => {
     try {
-      const response = await fetch(item.fileUrl);
+      const res = await fetch('/api/documents/signed-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storagePath: item.storagePath,
+          fileUrl: item.fileUrl,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.signedUrl) return String(json.signedUrl);
+      }
+    } catch {
+      // Fallback ke fileUrl
+    }
+    return item.fileUrl;
+  };
+
+  const handleOpenSecurePreview = async (item: UploadedDocFile) => {
+    const key = item.storagePath || item.fileName;
+    setOpeningPreviewKey(key);
+    try {
+      const secureUrl = await resolveSignedDocUrl(item);
+      setPreviewDoc({ ...item, fileUrl: secureUrl });
+    } finally {
+      setOpeningPreviewKey(null);
+    }
+  };
+
+  const triggerDownload = async (item: UploadedDocFile, preResolvedUrl?: string) => {
+    const targetUrl = preResolvedUrl || (await resolveSignedDocUrl(item));
+    try {
+      const response = await fetch(targetUrl);
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -191,7 +225,7 @@ export default function ApplicantDocumentsViewer({
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch {
-      window.open(item.fileUrl, '_blank', 'noopener,noreferrer');
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -199,8 +233,35 @@ export default function ApplicantDocumentsViewer({
     if (allUploadedFiles.length === 0) return;
     setDownloadingAll(true);
     try {
+      let batchMap: Record<string, string> = {};
+      try {
+        const res = await fetch('/api/documents/signed-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: allUploadedFiles.map((f) => ({
+              storagePath: f.storagePath,
+              fileUrl: f.fileUrl,
+            })),
+          }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json?.items)) {
+            json.items.forEach((entry: { storagePath?: string; signedUrl?: string }) => {
+              if (entry?.storagePath && entry?.signedUrl) {
+                batchMap[entry.storagePath] = entry.signedUrl;
+              }
+            });
+          }
+        }
+      } catch {
+        // Fallback per-item
+      }
+
       for (const item of allUploadedFiles) {
-        await triggerDownload(item);
+        const resolved = item.storagePath ? batchMap[item.storagePath] : undefined;
+        await triggerDownload(item, resolved);
         await new Promise((r) => setTimeout(r, 350));
       }
     } finally {
@@ -215,7 +276,7 @@ export default function ApplicantDocumentsViewer({
           <FolderOpen className="h-4 w-4 text-[#B87A68]" />
           <div>
             <h4 className="text-xs font-extrabold text-[#3B261D]">
-              Dokumen Persyaratan Pelamar (Akses Recruiter &amp; Manajemen)
+              Dokumen Persyaratan Pelamar (Akses Terproteksi Signed URL 15 Menit)
             </h4>
             <p className="text-[11px] text-stone-500">
               {allUploadedFiles.length} file terunggah dari 14 kategori dokumen pelamar
@@ -304,7 +365,8 @@ export default function ApplicantDocumentsViewer({
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => setPreviewDoc(item)}
+                            onClick={() => handleOpenSecurePreview(item)}
+                            disabled={openingPreviewKey === (item.storagePath || item.fileName)}
                             title="View / Pratinjau Dokumen"
                             className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2 py-1 text-[10px] font-bold text-[#3B261D] hover:bg-stone-100"
                           >
