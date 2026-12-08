@@ -9,6 +9,8 @@ import {
   Building2,
   CheckCircle2,
   Edit3,
+  ExternalLink,
+  Link2,
   MapPin,
   Plus,
   Search,
@@ -388,6 +390,51 @@ export default function ClientUserModule({
     loadData();
   };
 
+  const [copyingPortalUserId, setCopyingPortalUserId] = useState<string | null>(null);
+
+  const handleCopyClientPortalLink = async (
+    clientUser: ClientUserRecord,
+    openInNewTab = false
+  ) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setCopyingPortalUserId(clientUser.id);
+    try {
+      const res = await fetch('/api/client-portal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'generate-link',
+          clientUserId: clientUser.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok || !json.portalPath) {
+        setErrorMsg(json.message || 'Gagal membuat tautan Portal Klien.');
+        return;
+      }
+
+      const fullUrl =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}${json.portalPath}`
+          : json.portalPath;
+
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(fullUrl);
+      }
+
+      if (openInNewTab && typeof window !== 'undefined') {
+        window.open(fullUrl, '_blank', 'noopener,noreferrer');
+      }
+
+      setSuccessMsg(
+        `Tautan Portal Persetujuan Klien untuk ${clientUser.user_code} - ${clientUser.user_name} berhasil disalin ke clipboard! Siap dikirim ke PIC Klien.`
+      );
+    } finally {
+      setCopyingPortalUserId(null);
+    }
+  };
+
   const getUserMetrics = (u: ClientUserRecord) => {
     const userSites = sites.filter((s) => s.client_user_id === u.id);
     const userJos = jobOrders.filter((jo) => jo.client_user_id === u.id);
@@ -614,7 +661,26 @@ export default function ClientUserModule({
                         </div>
                       </button>
 
-                      <div className="inline-flex shrink-0 items-center gap-1">
+                      <div className="inline-flex shrink-0 flex-wrap items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          disabled={copyingPortalUserId === u.id}
+                          onClick={() => handleCopyClientPortalLink(u, false)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-600 hover:text-white disabled:opacity-50"
+                          title="Salin Tautan Portal Persetujuan Klien untuk dikirim ke PIC Perusahaan"
+                        >
+                          <Link2 className="h-3 w-3" />
+                          <span>Link Portal</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={copyingPortalUserId === u.id}
+                          onClick={() => handleCopyClientPortalLink(u, true)}
+                          className="rounded border border-sky-300 bg-white p-1 text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                          title="Buka Pratinjau Portal Klien di Tab Baru"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
                         {onNavigateToModule && (
                           <button
                             type="button"
